@@ -171,7 +171,11 @@ pub fn scale_scene_to_mm(scene: &Scene, scale_to_mm: f64) -> Scene {
     let mut scaled = if (scale_to_mm - 1.0).abs() <= 1e-12 {
         scene.clone()
     } else {
-        crate::map_scene_meshes(scene, |mesh| mesh.scale(Vec3::splat(scale_to_mm)))
+        crate::map_scene_meshes(
+            scene,
+            |point| point * scale_to_mm,
+            |mesh| mesh.scale(Vec3::splat(scale_to_mm)),
+        )
     };
     scaled.unit = Unit::Millimeter;
     scaled

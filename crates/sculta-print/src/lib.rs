@@ -40,6 +40,7 @@ use sculta_core::import::import_mesh_bytes_with_opts;
 use sculta_core::math::{Aabb, Vec3};
 use sculta_core::{PolyMesh, Scene, Unit};
 use sculta_lang::{eval_script, Dialect};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -120,8 +121,16 @@ fn apply_mat3(r: &[[f64; 3]; 3], v: Vec3) -> Vec3 {
 /// `Scene::map_world_vertices` only maps vertex positions. Mesh-level transforms are
 /// required here so analytic surfaces and render anchors follow the same rigid motion
 /// or uniform scale as the polyhedral boundary.
-pub(crate) fn map_scene_meshes(scene: &Scene, transform: impl Fn(&mut PolyMesh)) -> Scene {
-    let mut out = scene.map_world_vertices(|point| point);
+pub(crate) fn map_scene_meshes(
+    scene: &Scene,
+    map_point: impl Fn(Vec3) -> Vec3,
+    transform: impl Fn(&mut PolyMesh),
+) -> Scene {
+    let world_meshes: BTreeMap<String, PolyMesh> = scene
+        .placed_nodes()
+        .map(|node| (node.name.to_owned(), node.world_mesh().into_owned()))
+        .collect();
+    let mut out = scene.map_world_vertices(map_point);
     let strict_manifold = out.strict_manifold;
     // Coordinate-only transforms must not reject diagnostic/open meshes that the
     // input scene deliberately retained. Restore the caller's policy afterwards.
@@ -136,7 +145,13 @@ pub(crate) fn map_scene_meshes(scene: &Scene, transform: impl Fn(&mut PolyMesh))
             .get_part(&name)
             .expect("flattened scene part must exist"))
             .clone();
-        transform(&mut mesh);
+        let mut metadata_source = world_meshes
+            .get(&name)
+            .expect("placed scene part must exist")
+            .clone();
+        transform(&mut metadata_source);
+        mesh.surfaces = metadata_source.surfaces;
+        mesh.render_meta = metadata_source.render_meta;
         out.set_part(name, mesh)
             .expect("scene transform preserves face budget");
     }
@@ -334,10 +349,14 @@ impl LoadedInput {
                 let shift = compute_orient_shift(&merged, &res.best.rotation_matrix, printer, opts);
                 let [rx, ry, rz] =
                     crate::orient::matrix_to_euler_xyz_deg(&res.best.rotation_matrix);
-                let oriented_scene = map_scene_meshes(s, |mesh| {
-                    mesh.rotate_deg(rx, ry, rz);
-                    mesh.translate(shift);
-                });
+                let oriented_scene = map_scene_meshes(
+                    s,
+                    |point| apply_mat3(&res.best.rotation_matrix, point) + shift,
+                    |mesh| {
+                        mesh.rotate_deg(rx, ry, rz);
+                        mesh.translate(shift);
+                    },
+                );
                 if oriented_scene.part_names().len() >= 2 {
                     res.report = audit_scene(&oriented_scene, printer, material, opts);
                 }
