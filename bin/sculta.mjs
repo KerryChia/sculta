@@ -68,6 +68,13 @@ function requireVal(args, i, flag, hint) {
   return value;
 }
 
+function setSingularOutput(previous, flag, value) {
+  if (previous !== null) {
+    usageErr(`${flag} may only be specified once (already set by ${previous})`);
+  }
+  return { flag, path: value };
+}
+
 function comparablePath(path) {
   return process.platform === "win32" ? path.toLowerCase() : path;
 }
@@ -196,6 +203,8 @@ async function main() {
   const outPaths = [];
   let renderPath = null;
   let drawPath = null;
+  let renderOutput = null;
+  let drawOutput = null;
   let renderSize = 512;
   let renderView = "quad";
   let inFile = null;
@@ -218,9 +227,13 @@ async function main() {
       unit = requireVal(args, i++, a, "value (m|cm|mm|um|in|ft)");
     } else if (a === "--out" || a === "-o") {
       const val = requireVal(args, i++, a, "output path");
-      if (cmd === "render") renderPath = val;
-      else if (cmd === "draw") drawPath = val;
-      else {
+      if (cmd === "render") {
+        renderOutput = setSingularOutput(renderOutput, "--out", val);
+        renderPath = renderOutput.path;
+      } else if (cmd === "draw") {
+        drawOutput = setSingularOutput(drawOutput, "--out", val);
+        drawPath = drawOutput.path;
+      } else {
         for (const part of val.split(",")) {
           const trimmed = part.trim();
           if (!trimmed) usageErr(`--out list contains an empty path ('${val}')`);
@@ -228,9 +241,11 @@ async function main() {
         }
       }
     } else if (a === "--render") {
-      renderPath = requireVal(args, i++, a, "PNG path");
+      renderOutput = setSingularOutput(renderOutput, "--render", requireVal(args, i++, a, "PNG path"));
+      renderPath = renderOutput.path;
     } else if (a === "--draw") {
-      drawPath = requireVal(args, i++, a, "SVG path");
+      drawOutput = setSingularOutput(drawOutput, "--draw", requireVal(args, i++, a, "SVG path"));
+      drawPath = drawOutput.path;
     } else if (a === "--size") {
       const raw = requireVal(args, i++, a, "positive pixel integer");
       const parsed = Number.parseInt(raw, 10);

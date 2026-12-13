@@ -718,6 +718,28 @@ section(flange, 0.0)
     assert.match(result.stderr, testCase.pattern);
     assert.equal(readFileSync(path, "utf8"), testCase.sentinel);
   }
+  const repeatedSingularOutputCases = [
+    { args: ["eval", "--render", "first.png", "--render", "second.png", "-"], flag: "--render", first: "first.png" },
+    { args: ["eval", "--draw", "first.svg", "--draw", "second.svg", "-"], flag: "--draw", first: "first.svg" },
+    { args: ["render", "--out", "first.png", "--out", "second.png", "-"], flag: "--out", first: "first.png" },
+    { args: ["draw", "--out", "first.svg", "--out", "second.svg", "-"], flag: "--out", first: "first.svg" },
+    { args: ["render", "--out", "first.png", "--render", "second.png", "-"], flag: "--render", first: "first.png" },
+    { args: ["draw", "--out", "first.svg", "--draw", "second.svg", "-"], flag: "--draw", first: "first.svg" },
+  ];
+  for (const [index, testCase] of repeatedSingularOutputCases.entries()) {
+    const caseDir = join(tmp, `repeated-singular-${index}`);
+    mkdirSync(caseDir);
+    const result = spawnSync(process.execPath, [cli, ...testCase.args], {
+      ...boxInput,
+      cwd: caseDir,
+    });
+    assert.equal(result.status, 2, result.stderr);
+    assert.ok(result.stderr.includes(`${testCase.flag} may only be specified once`), result.stderr);
+    assert.equal(existsSync(join(caseDir, testCase.first)), false);
+    assert.equal(existsSync(join(caseDir, "second.png")), false);
+    assert.equal(existsSync(join(caseDir, "second.svg")), false);
+  }
+
   for (const [canonical, alias] of [
     ["quad", "ALL"],
     ["front", "f"],

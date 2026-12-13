@@ -126,6 +126,73 @@ fn out_and_draw_aliases_are_rejected_before_overwriting() {
 }
 
 #[test]
+fn repeated_singular_output_flags_are_rejected_before_writing() {
+    let dir = test_dir("repeated_singular_outputs");
+    let cases: &[(&[&str], &str, &str)] = &[
+        (
+            &[
+                "eval",
+                "--render",
+                "first.png",
+                "--render",
+                "second.png",
+                "-",
+            ],
+            "--render",
+            "first.png",
+        ),
+        (
+            &["eval", "--draw", "first.svg", "--draw", "second.svg", "-"],
+            "--draw",
+            "first.svg",
+        ),
+        (
+            &["render", "--out", "first.png", "--out", "second.png", "-"],
+            "--out",
+            "first.png",
+        ),
+        (
+            &["draw", "--out", "first.svg", "--out", "second.svg", "-"],
+            "--out",
+            "first.svg",
+        ),
+        (
+            &[
+                "render",
+                "--out",
+                "first.png",
+                "--render",
+                "second.png",
+                "-",
+            ],
+            "--render",
+            "first.png",
+        ),
+        (
+            &["draw", "--out", "first.svg", "--draw", "second.svg", "-"],
+            "--draw",
+            "first.svg",
+        ),
+    ];
+
+    for (index, (args, flag, first)) in cases.iter().enumerate() {
+        let case_dir = dir.join(format!("case-{index}"));
+        std::fs::create_dir(&case_dir).expect("create case directory");
+        let output = run_sculta(&case_dir, args, "part = box(1,1,1)\n");
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains(&format!("{flag} may only be specified once")),
+            "{}",
+            stderr(&output)
+        );
+        assert!(!case_dir.join(first).exists(), "silently dropped {first}");
+        assert!(!case_dir.join("second.png").exists());
+        assert!(!case_dir.join("second.svg").exists());
+    }
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
 fn render_view_aliases_remain_accepted() {
     let dir = test_dir("view_aliases");
     for (canonical, alias) in [

@@ -100,6 +100,20 @@ fn option_value(args: &[String], i: usize) -> Option<&str> {
     Some(value)
 }
 
+fn set_singular_output_path(
+    slot: &mut Option<PathBuf>,
+    seen_flag: &mut Option<&'static str>,
+    flag: &'static str,
+    value: &str,
+) {
+    if let Some(previous) = seen_flag {
+        eprintln!("ERR: {flag} may only be specified once (already set by {previous})");
+        process::exit(2);
+    }
+    *slot = Some(PathBuf::from(value));
+    *seen_flag = Some(flag);
+}
+
 fn set_input_file(input: &mut Option<String>, arg: &str) {
     if input.is_some() {
         eprintln!("ERR: unexpected extra input file '{arg}' (only one script file is accepted)");
@@ -357,6 +371,8 @@ fn main() {
     let mut out_paths: Vec<PathBuf> = Vec::new();
     let mut render_path: Option<PathBuf> = None;
     let mut draw_path: Option<PathBuf> = None;
+    let mut render_output_flag: Option<&'static str> = None;
+    let mut draw_output_flag: Option<&'static str> = None;
     let mut render_size: usize = 512;
     let mut render_view: String = "quad".into();
     let mut camera_path = None;
@@ -403,9 +419,19 @@ fn main() {
                     process::exit(2);
                 }
                 if is_render_cmd {
-                    render_path = Some(PathBuf::from(&args[i + 1]));
+                    set_singular_output_path(
+                        &mut render_path,
+                        &mut render_output_flag,
+                        "--out",
+                        &args[i + 1],
+                    );
                 } else if is_draw_cmd {
-                    draw_path = Some(PathBuf::from(&args[i + 1]));
+                    set_singular_output_path(
+                        &mut draw_path,
+                        &mut draw_output_flag,
+                        "--out",
+                        &args[i + 1],
+                    );
                 } else {
                     for part in args[i + 1].split(',') {
                         let p = part.trim();
@@ -423,7 +449,12 @@ fn main() {
                     eprintln!("ERR: --render requires PNG path");
                     process::exit(2);
                 }
-                render_path = Some(PathBuf::from(&args[i + 1]));
+                set_singular_output_path(
+                    &mut render_path,
+                    &mut render_output_flag,
+                    "--render",
+                    &args[i + 1],
+                );
                 i += 2;
             }
             "--draw" => {
@@ -431,7 +462,12 @@ fn main() {
                     eprintln!("ERR: --draw requires SVG path");
                     process::exit(2);
                 }
-                draw_path = Some(PathBuf::from(&args[i + 1]));
+                set_singular_output_path(
+                    &mut draw_path,
+                    &mut draw_output_flag,
+                    "--draw",
+                    &args[i + 1],
+                );
                 i += 2;
             }
             "--camera" if is_render_cmd => {
