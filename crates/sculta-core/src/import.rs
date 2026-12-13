@@ -1,7 +1,7 @@
 //! Pure-Rust, zero-external-crate 3D asset importers (`.glb`, `.obj`, `.stl`).
 //! Designed for fast, deterministic headless server item processing & CAD round-tripping.
 
-use crate::math::{Aabb, Vec3};
+use crate::math::Vec3;
 use crate::mesh::{Material, PolyMesh, Texture};
 use serde_json::Value;
 use smallvec::SmallVec;
@@ -19,30 +19,8 @@ fn ensure_outward_winding_if_closed(mesh: &mut PolyMesh) {
     }
 }
 
-/// Compute a scale-adaptive quantization multiplier from mesh bounds so micro-scale (`um`) imports
-/// never collapse vertices while normal/large meshes keep the `1e5` quantization grid.
-fn weld_quant_from_aabb(bb: &Aabb) -> f64 {
-    if !bb.is_valid() {
-        return 1e5;
-    }
-    let extent = bb.size().len();
-    if !extent.is_finite() || extent <= 0.0 {
-        return 1e5;
-    }
-    let scale = extent.clamp(1e-12, 1.0);
-    (1e5 / scale).min(1e12)
-}
-
-fn weld_key_q(v: Vec3, quant: f64) -> (i64, i64, i64) {
-    (
-        (v.x * quant).round() as i64,
-        (v.y * quant).round() as i64,
-        (v.z * quant).round() as i64,
-    )
-}
-
-// OBJ and STL contain explicit coordinates. Weld coincident positions without
-// snapping distinct vertices to the GLB import grid.
+// Imported formats contain explicit coordinates. Weld only bit-identical positions;
+// grid snapping can collapse thin but representable features.
 fn exact_position_key(v: Vec3) -> (u64, u64, u64) {
     let bits = |x: f64| if x == 0.0 { 0 } else { x.to_bits() };
     (bits(v.x), bits(v.y), bits(v.z))
@@ -924,8 +902,7 @@ pub(crate) fn read_glb_geometry(
     }
 
     let mut out = PolyMesh::new();
-    let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::new();
-    let mut weld_quant: Option<f64> = None;
+    let mut weld: HashMap<(u64, u64, u64), usize> = HashMap::new();
     let mut mat_map: HashMap<usize, (u16, UvTransform)> = HashMap::new();
     let mut images = ImageCache { images: HashMap::new(), budget: bin.len() };
 
@@ -991,7 +968,6 @@ pub(crate) fn read_glb_geometry(
             }
 
             let mut world_pts: Vec<Vec3> = Vec::with_capacity(pos_count);
-            let mut prim_bb = Aabb::empty();
             for i in 0..pos_count {
                 let p_off = pos_off + i * pos_stride;
                 let [x, y, z] = [0, 1, 2].map(|k| {
@@ -1015,13 +991,11 @@ pub(crate) fn read_glb_geometry(
                 } else {
                     wp_raw
                 };
-                prim_bb.include(wp);
                 world_pts.push(wp);
             }
-            let quant = *weld_quant.get_or_insert_with(|| weld_quant_from_aabb(&prim_bb));
             let mut local_v: Vec<usize> = Vec::with_capacity(pos_count);
             for wp in world_pts {
-                let vi = *weld.entry(weld_key_q(wp, quant)).or_insert_with(|| out.add_vert(wp));
+                let vi = *weld.entry(exact_position_key(wp)).or_insert_with(|| out.add_vert(wp));
                 local_v.push(vi);
             }
 
@@ -1302,7 +1276,6 @@ pub(crate) fn read_glb_geometry(
                 out = PolyMesh::new();
             }
             weld.clear();
-            weld_quant = None;
             mat_map.clear();
         }
     }
