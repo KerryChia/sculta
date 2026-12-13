@@ -292,12 +292,8 @@ fn rand_matches_the_reference_values_exactly() {
 
 #[test]
 fn rand_takes_whole_numbers_from_minus_to_plus_2_pow_32_only() {
-    // rand promises the same number for the same arguments. Platform maths (sin, cos, atan2, pow) can
-    // differ in the last bit between native and WASM; below 2^32 that cannot turn one whole number into
-    // another, so such a value passed straight in fails on at least one target instead of moving a part
-    // (a whole number computed from it, say with round, can still differ). From 2^52 up every
-    // double is whole: pow(3, 33.2) is 6925093742954803 on native and 6925093742954804 on WASM.
-    // The message leaves the value out, so it reads the same on every target even when the value does not.
+    // rand accepts only practical loop-index-sized whole numbers. pow(3, 33.2) is a finite whole
+    // double but far outside that range. The message leaves the value out to keep diagnostics concise.
     let rejected = |arg: &str| {
         format!("line 1: rand(): {arg} must be a whole number from -2^32 to 2^32, such as a loop index or a literal seed")
     };

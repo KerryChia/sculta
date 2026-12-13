@@ -40,9 +40,9 @@ A zero result is always `0`, never `-0`, and a result that is not finite is an e
 Pass one input to `len` or `sum`, either by position or with the keyword `xs=` or `list=`.
 For example, `p = box(len([1,2,3]), sum([1,2,3]), len("abcd"))` builds a 3 × 6 × 4 box.
 
-`sin`, `cos`, `atan2` and `pow` come from the platform maths library and can differ in the last bit between native and WASM.
-`floor`, `ceil`, `round` and `%` of such a value can therefore differ between the two when it sits exactly on a boundary, as in any language that uses the platform library.
-`rand` takes whole numbers so that passing such a value straight in fails with an error on at least one of the two instead of moving a part; a whole number computed from it, for example with `round` or a subtraction, can still differ.
+`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` and `pow` use the same `libm` implementation on native and WASM, so they are bit-identical across targets.
+`floor`, `ceil`, `round` and `%` therefore also agree across targets for the same inputs.
+`rand` takes whole numbers so arguments remain practical loop indices or literal seeds; values computed from maths are still subject to normal floating-point rounding.
 `rand` is SplitMix64 over the IEEE-754 bits of both arguments, with `-0` taken as `0`: `(mix(bits(i) ^ mix(bits(seed))) >> 11) / 2^53`.
 
 ```text

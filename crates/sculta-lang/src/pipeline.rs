@@ -522,11 +522,9 @@ fn mix64(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-/// A `rand` argument must be a whole number within 2^32. Platform maths (`sin`, `cos`, `atan2`, `pow`)
-/// can differ in the last bit between native and WASM; below 2^32 that cannot turn one whole number into
-/// another, so such a value passed straight in fails on at least one target (from 2^52 up every double is
-/// whole). A whole number computed from it (`round`, a subtraction) can still differ between targets.
-/// The message leaves the value out: the targets print it with different digits.
+/// A `rand` argument must be a whole number within 2^32 so it remains a practical loop index or
+/// literal seed. From 2^52 up every double is whole, but those values are too large to be useful
+/// indices. The message leaves the value out to keep diagnostics concise and stable.
 fn rand_arg(v: f64, arg: &str, ctx: &str) -> Result<f64, String> {
     if v.fract() == 0.0 && v.abs() <= 4_294_967_296.0 {
         Ok(v)
@@ -2197,31 +2195,46 @@ impl<'a> Parser<'a> {
                     "sqrt",
                 )?))
             }
-            "sin" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.sin(), "sin")?)),
-            "cos" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.cos(), "cos")?)),
-            "tan" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.tan(), "tan")?)),
+            "sin" => {
+                return Ok(Val::Num(check_finite(
+                    libm::sin(get_num(0, "x", None)?),
+                    "sin",
+                )?))
+            }
+            "cos" => {
+                return Ok(Val::Num(check_finite(
+                    libm::cos(get_num(0, "x", None)?),
+                    "cos",
+                )?))
+            }
+            "tan" => {
+                return Ok(Val::Num(check_finite(
+                    libm::tan(get_num(0, "x", None)?),
+                    "tan",
+                )?))
+            }
             "asin" => {
                 return Ok(Val::Num(check_finite(
-                    get_num(0, "x", None)?.asin(),
+                    libm::asin(get_num(0, "x", None)?),
                     "asin",
                 )?))
             }
             "acos" => {
                 return Ok(Val::Num(check_finite(
-                    get_num(0, "x", None)?.acos(),
+                    libm::acos(get_num(0, "x", None)?),
                     "acos",
                 )?))
             }
             "atan" => {
                 return Ok(Val::Num(check_finite(
-                    get_num(0, "x", None)?.atan(),
+                    libm::atan(get_num(0, "x", None)?),
                     "atan",
                 )?))
             }
             "atan2" => {
                 let y = get_num(0, "y", None)?;
                 let x = get_num(1, "x", None)?;
-                return Ok(Val::Num(check_finite(y.atan2(x), "atan2")?));
+                return Ok(Val::Num(check_finite(libm::atan2(y, x), "atan2")?));
             }
             "abs" => return Ok(Val::Num(get_num(0, "x", None)?.abs())),
             "deg" => {
@@ -2277,7 +2290,7 @@ impl<'a> Parser<'a> {
             "pow" => {
                 let base = get_num(0, "base", None)?;
                 let exp = get_num(1, "exp", None)?;
-                return finite_result(base.powf(exp), &ctx);
+                return finite_result(libm::pow(base, exp), &ctx);
             }
             "rand" => {
                 let i = rand_arg(get_num(0, "i", None)?, "i", &ctx)?;

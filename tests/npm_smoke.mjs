@@ -86,6 +86,34 @@ section(flange, 0.0)
 
   // Stateful session + tx checkpoint/rollback
   const engine = await loadSculta();
+  const mathSession = engine.createSession();
+  try {
+    mathSession.eval(`
+math_sin = box(0.01,0.01,0.01,at=(sin(-5.16188464127481),0,0))
+math_cos = box(0.01,0.01,0.01,at=(cos(-5.290914550423622),0,0))
+math_tan = box(0.01,0.01,0.01,at=(tan(0.5129886723469703),0,0))
+math_asin = box(0.01,0.01,0.01,at=(asin(0.5129886723469703),0,0))
+math_acos = box(0.01,0.01,0.01,at=(acos(0.5129886723469703),0,0))
+math_atan = box(0.01,0.01,0.01,at=(atan(0.5129886723469703),0,0))
+math_atan2 = box(0.01,0.01,0.01,at=(atan2(-3.115714667364955,-0.23533619474619627),0,0))
+math_pow = box(0.01,0.01,0.01,at=(pow(0.374,0.242),0,0))
+`);
+    const expectedMathX = {
+      math_sin: 0.8956663579557477,
+      math_cos: 0.5417900359598934,
+      math_tan: 0.5582890725262493,
+      math_asin: 0.533662879293266,
+      math_acos: 1.0271334475016307,
+      math_atan: 0.46898447193234327,
+      math_atan2: -1.6511851887129565,
+      math_pow: 0.7831972725819715,
+    };
+    for (const [name, x] of Object.entries(expectedMathX)) {
+      assert.equal(mathSession.invariants(name).bbox_min[0], x, `WASM ${name} must match libm exactly`);
+    }
+  } finally {
+    mathSession.free();
+  }
   const scaleSession = engine.createSession();
   try {
     scaleSession.eval("base = box(1,1,1)");
