@@ -1,0 +1,27 @@
+[package]
+name = "sculta-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+sculta-core = { path = "../crates/sculta-core" }
+
+[[bin]]
+name = "obj"
+path = "fuzz_targets/obj.rs"
+
+[[bin]]
+name = "stl"
+path = "fuzz_targets/stl.rs"
+
+[[bin]]
+name = "glb"
+path = "fuzz_targets/glb.rs"
+
+[workspace]

@@ -45,6 +45,21 @@ jobs:
       - name: Build WASM and run npm smoke tests
         run: npm run build:wasm && npm test
 
+  fuzz-seed-smoke:
+    name: Import fuzz seed smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "fuzz -> fuzz/target"
+      - name: Replay deterministic import-parser seeds
+        run: |
+          cargo run --locked --manifest-path fuzz/Cargo.toml --example seed_smoke -- obj fuzz/seeds/obj
+          cargo run --locked --manifest-path fuzz/Cargo.toml --example seed_smoke -- stl fuzz/seeds/stl
+          cargo run --locked --manifest-path fuzz/Cargo.toml --example seed_smoke -- glb fuzz/seeds/glb
+
   local-path-guard:
     name: Local path guard
     runs-on: ubuntu-latest
