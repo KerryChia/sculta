@@ -886,22 +886,22 @@ fn collect_z_cylinder_surfaces(mesh: &PolyMesh) -> Vec<(AnalyticSurface, bool)> 
     out
 }
 
-fn try_bevel_vertical_prism(
-    mesh: &PolyMesh,
+struct RoundedPrismLoop {
+    points: Vec<(f64, f64)>,
+    cylinders: Vec<(AnalyticSurface, bool)>,
+    clamped_radius: Option<f64>,
+    beveled: bool,
+}
+
+fn round_vertical_prism_loop(
+    poly: &[(f64, f64)],
     radius: f64,
     segments: usize,
-    op_id: u32,
-) -> Option<(PolyMesh, Option<f64>)> {
-    let ZPrismFootprint {
-        z0,
-        z1,
-        outer: poly,
-        holes,
-    } = extract_z_prism_footprint(mesh)?;
+    z_mid: f64,
+) -> Option<RoundedPrismLoop> {
     let n = poly.len();
     let mut rounded: Vec<(f64, f64)> = Vec::with_capacity(n * (segments + 1));
     let mut fillet_cyls: Vec<(AnalyticSurface, bool)> = Vec::new();
-    let z_mid = 0.5 * (z0 + z1);
     let cos_sharp_thresh = 20.0_f64.to_radians().cos();
     let mut beveled_any = false;
     let mut min_clamped_d: Option<f64> = None;
@@ -945,7 +945,7 @@ fn try_bevel_vertical_prism(
             let half_angle = dot.acos() * 0.5;
             let tan_half = half_angle.tan();
             let arc_r = d * tan_half;
-            // Bisector direction pointing inward
+            // Bisector direction pointing into the loop
             let bis = (u1.0 + u2.0, u1.1 + u2.1);
             let bl = bis.0.hypot(bis.1);
             if bl < 1e-6 {
@@ -960,6 +960,7 @@ fn try_bevel_vertical_prism(
             );
             if segments >= 3 && arc_r > 1e-7 {
                 // CCW outer loop: convex corner turns left (`u2 × u1 > 0`), concave turns right.
+                // CW hole loops reverse that sign, which also gives the correct analytic sense.
                 let cross_z = u2.0 * u1.1 - u2.1 * u1.0;
                 let same_sense = cross_z >= 0.0;
                 fillet_cyls.push((
@@ -985,21 +986,67 @@ fn try_bevel_vertical_prism(
         }
     }
     if !beveled_any {
-        return None;
+        return Some(RoundedPrismLoop {
+            points: poly.to_vec(),
+            cylinders: Vec::new(),
+            clamped_radius: None,
+            beveled: false,
+        });
     }
     let rounded = simplify_collinear_2d(&rounded, 1e-8);
     if rounded.len() < 3 || poly_has_self_intersection_2d(&rounded) {
         return None;
     }
+    Some(RoundedPrismLoop {
+        points: rounded,
+        cylinders: fillet_cyls,
+        clamped_radius: min_clamped_d,
+        beveled: true,
+    })
+}
+
+fn try_bevel_vertical_prism(
+    mesh: &PolyMesh,
+    radius: f64,
+    segments: usize,
+    op_id: u32,
+) -> Option<(PolyMesh, Option<f64>)> {
+    let ZPrismFootprint {
+        z0,
+        z1,
+        outer: poly,
+        holes,
+    } = extract_z_prism_footprint(mesh)?;
+    let z_mid = 0.5 * (z0 + z1);
+    let outer = round_vertical_prism_loop(&poly, radius, segments, z_mid)?;
+    let mut fillet_cyls = outer.cylinders;
+    let mut min_clamped_d = outer.clamped_radius;
+    let mut rounded_holes = Vec::with_capacity(holes.len());
+    let mut beveled_any = outer.beveled;
     for hole in &holes {
+        let rounded_hole = round_vertical_prism_loop(hole, radius, segments, z_mid)?;
+        fillet_cyls.extend(rounded_hole.cylinders);
+        min_clamped_d = match (min_clamped_d, rounded_hole.clamped_radius) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        };
+        beveled_any |= rounded_hole.beveled;
+        rounded_holes.push(rounded_hole.points);
+    }
+    let rounded = outer.points;
+    if !beveled_any {
+        return None;
+    }
+    for hole in &rounded_holes {
         if !loops_disjoint_and_contained(&rounded, hole) {
             return None;
         }
     }
-    let mut res = if holes.is_empty() {
+    let mut res = if rounded_holes.is_empty() {
         make_extrude_2d(&rounded, z0, z1, op_id).ok()?
     } else {
-        make_extrude_2d_with_holes(&rounded, &holes, z0, z1, op_id).ok()?
+        make_extrude_2d_with_holes(&rounded, &rounded_holes, z0, z1, op_id).ok()?
     };
     // Preserve exact analytic cylinders on both newly filleted corners (segs >= 3) and inherited
     // vertical cylindrical walls/bores from the source mesh.
