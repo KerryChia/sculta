@@ -115,6 +115,35 @@ fn apply_mat3(r: &[[f64; 3]; 3], v: Vec3) -> Vec3 {
     )
 }
 
+/// Flatten placed scene nodes and apply a mesh-level transform to each part.
+///
+/// `Scene::map_world_vertices` only maps vertex positions. Mesh-level transforms are
+/// required here so analytic surfaces and render anchors follow the same rigid motion
+/// or uniform scale as the polyhedral boundary.
+pub(crate) fn map_scene_meshes(scene: &Scene, transform: impl Fn(&mut PolyMesh)) -> Scene {
+    let mut out = scene.map_world_vertices(|point| point);
+    let strict_manifold = out.strict_manifold;
+    // Coordinate-only transforms must not reject diagnostic/open meshes that the
+    // input scene deliberately retained. Restore the caller's policy afterwards.
+    out.strict_manifold = false;
+    let mut names = out.part_names();
+    if let Some(last) = out.last_part_name().map(str::to_owned) {
+        names.retain(|name| name != &last);
+        names.push(last);
+    }
+    for name in names {
+        let mut mesh = (**out
+            .get_part(&name)
+            .expect("flattened scene part must exist"))
+            .clone();
+        transform(&mut mesh);
+        out.set_part(name, mesh)
+            .expect("scene transform preserves face budget");
+    }
+    out.strict_manifold = strict_manifold;
+    out
+}
+
 fn compute_orient_shift(
     merged: &PolyMesh,
     rot: &[[f64; 3]; 3],
@@ -303,8 +332,11 @@ impl LoadedInput {
                 let merged = merge_scene_for_heatmap(s);
                 let mut res = auto_orient(&merged, printer, material, opts)?;
                 let shift = compute_orient_shift(&merged, &res.best.rotation_matrix, printer, opts);
-                let oriented_scene = s.map_world_vertices(|point| {
-                    apply_mat3(&res.best.rotation_matrix, point) + shift
+                let [rx, ry, rz] =
+                    crate::orient::matrix_to_euler_xyz_deg(&res.best.rotation_matrix);
+                let oriented_scene = map_scene_meshes(s, |mesh| {
+                    mesh.rotate_deg(rx, ry, rz);
+                    mesh.translate(shift);
                 });
                 if oriented_scene.part_names().len() >= 2 {
                     res.report = audit_scene(&oriented_scene, printer, material, opts);

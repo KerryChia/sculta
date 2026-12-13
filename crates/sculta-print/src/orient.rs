@@ -119,7 +119,7 @@ fn rotate_mat_z_deg(r: &[[f64; 3]; 3], yaw_deg: f64) -> [[f64; 3]; 3] {
 
 /// Extract intrinsic/extrinsic Euler XYZ angles matching `Vec3::rotate_euler_xyz_deg`
 /// (`R = Rz(gamma) * Ry(beta) * Rx(alpha)`).
-fn matrix_to_euler_xyz_deg(r: &[[f64; 3]; 3]) -> [f64; 3] {
+pub(crate) fn matrix_to_euler_xyz_deg(r: &[[f64; 3]; 3]) -> [f64; 3] {
     let beta = (-r[2][0]).clamp(-1.0, 1.0).asin();
     let cos_b = beta.cos();
     let (alpha, gamma) = if cos_b.abs() > 1e-8 {
