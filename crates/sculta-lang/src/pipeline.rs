@@ -1345,6 +1345,15 @@ impl<'a> Parser<'a> {
                     }
                     Val::Num(n) => {
                         if !name.starts_with('_') && n.is_finite() {
+                            // Parts and persistent scalars share one namespace. Mesh assignment
+                            // already replaces a same-named scalar in `set_part_certified`; do
+                            // the symmetric cleanup here so reassigning a part to a number
+                            // cannot leave stale geometry in scene exports.
+                            if self.scene.get_part(&name).is_ok() {
+                                self.scene
+                                    .remove_part(&name)
+                                    .map_err(|e| format!("line {stmt_line}: {e}"))?;
+                            }
                             self.scene.set_scalar(name.clone(), n);
                         }
                         Val::Num(n)
