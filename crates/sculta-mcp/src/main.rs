@@ -528,6 +528,15 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             let topic = opt_str(args, "topic")?;
             let lint = opt_bool(args, "lint")?.unwrap_or(false);
             let part = opt_str(args, "part")?;
+            if topic.is_some() && part.is_some() {
+                return Err("ERR: Choose 'topic' or 'part' for inspect, not both".into());
+            }
+            if topic.is_some() && lint {
+                return Err("ERR: Choose 'topic' or 'lint=true' for inspect, not both".into());
+            }
+            if part.is_some() && lint {
+                return Err("ERR: Choose 'part' or 'lint=true' for inspect, not both".into());
+            }
             if let Some(topic) = topic {
                 spec_topic(topic)
                     .map(ToolOk::text)
@@ -1153,6 +1162,23 @@ mod tests {
         );
         assert!(!mesh.is_error, "{}", mesh.text);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inspect_rejects_conflicting_selectors_before_running() {
+        let mut scene = Scene::new();
+        let init = handle_tool_call(&mut scene, "eval", &json!({ "code": "p = box(1,1,1)" }));
+        assert!(!init.is_error, "{}", init.text);
+
+        for (args, expected) in [
+            (json!({ "topic": "deform", "part": "p" }), "Choose 'topic' or 'part'"),
+            (json!({ "topic": "deform", "lint": true }), "Choose 'topic' or 'lint=true'"),
+            (json!({ "lint": true, "part": "p" }), "Choose 'part' or 'lint=true'"),
+        ] {
+            let result = handle_tool_call(&mut scene, "inspect", &args);
+            assert!(result.is_error, "{args}: {}", result.text);
+            assert!(result.text.contains(expected), "{args}: {}", result.text);
+        }
     }
 
     #[test]
