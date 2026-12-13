@@ -723,10 +723,20 @@ pub(crate) fn read_glb_geometry(
     if version != 2 {
         return Err(format!("unsupported GLB version {version} (expected 2)"));
     }
+    let declared_len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+    if declared_len != bytes.len() {
+        return Err(format!(
+            "GLB declared length {declared_len} does not match file length {}",
+            bytes.len()
+        ));
+    }
     let mut off = 12usize;
     let mut json_slice: Option<&[u8]> = None;
     let mut bin_slice: Option<&[u8]> = None;
-    while bytes.len().saturating_sub(off) >= 8 {
+    while off < bytes.len() {
+        if bytes.len() - off < 8 {
+            return Err("GLB trailing bytes do not form a chunk header".into());
+        }
         let clen = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]) as usize;
         let ctype = u32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
         off += 8;
@@ -950,6 +960,9 @@ pub(crate) fn read_glb_geometry(
                 continue;
             };
             let pos_acc = accessors.get(pos_acc_i as usize).ok_or("GLB POSITION accessor OOB")?;
+            if pos_acc.get("type").and_then(|v| v.as_str()) != Some("VEC3") {
+                return Err("GLB POSITION accessor must have type VEC3".into());
+            }
             let pos_bv_i = pos_acc.get("bufferView").and_then(|v| v.as_u64()).ok_or("GLB POSITION missing bufferView")? as usize;
             let pos_bv = buffer_views.get(pos_bv_i).ok_or("GLB POSITION bufferView OOB")?;
             let pos_count = usize::try_from(pos_acc.get("count").and_then(|v| v.as_u64()).unwrap_or(0))
@@ -1206,10 +1219,16 @@ pub(crate) fn read_glb_geometry(
             // Read triangle local indices (0..pos_count) so both vertices and COLOR_0 align.
             let local_indices: Vec<usize> = if let Some(idx_acc_i) = prim.get("indices").and_then(|v| v.as_u64()) {
                 let idx_acc = accessors.get(idx_acc_i as usize).ok_or("GLB indices accessor OOB")?;
+                if idx_acc.get("type").and_then(|v| v.as_str()) != Some("SCALAR") {
+                    return Err("GLB indices accessor must have type SCALAR".into());
+                }
                 let idx_bv_i = idx_acc.get("bufferView").and_then(|v| v.as_u64()).ok_or("GLB indices missing bufferView")? as usize;
                 let idx_bv = buffer_views.get(idx_bv_i).ok_or("GLB indices bufferView OOB")?;
                 let count = usize::try_from(idx_acc.get("count").and_then(|v| v.as_u64()).unwrap_or(0))
                     .map_err(|_| "GLB indices count overflow")?;
+                if mode == 4 && count % 3 != 0 {
+                    return Err("GLB TRIANGLES index count must be a multiple of 3".into());
+                }
                 let ctype = idx_acc.get("componentType").and_then(|v| v.as_u64()).unwrap_or(5123);
                 let idx_bv_off = usize::try_from(idx_bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0))
                     .map_err(|_| "GLB indices bufferView offset overflow")?;
@@ -1245,6 +1264,9 @@ pub(crate) fn read_glb_geometry(
                 }
                 v
             } else {
+                if mode == 4 && local_v.len() % 3 != 0 {
+                    return Err("GLB TRIANGLES POSITION count must be a multiple of 3".into());
+                }
                 (0..local_v.len()).collect()
             };
 
