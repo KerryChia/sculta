@@ -1985,7 +1985,7 @@ pub fn write_3mf_bytes_with_unit(mesh: &PolyMesh, unit: Unit) -> Result<Vec<u8>,
     ));
     for v in &mesh.verts {
         model.push_str(&format!(
-            r#"<vertex x="{:.6}" y="{:.6}" z="{:.6}"/>"#,
+            r#"<vertex x="{}" y="{}" z="{}"/>"#,
             v.x, v.y, v.z
         ));
     }
@@ -2031,7 +2031,7 @@ pub fn write_scene_3mf_bytes_with_unit(
         ));
         for v in &mesh.verts {
             model.push_str(&format!(
-                r#"<vertex x="{:.6}" y="{:.6}" z="{:.6}"/>"#,
+                r#"<vertex x="{}" y="{}" z="{}"/>"#,
                 v.x, v.y, v.z
             ));
         }
