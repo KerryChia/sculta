@@ -7,6 +7,28 @@ fn sculta(args: &[&str]) -> Output {
         .expect("run sculta")
 }
 
+fn has_usage(help: &str, command: &str) -> bool {
+    let mut lines = help.lines();
+    lines.next() == Some("USAGE:")
+        && lines
+            .next()
+            .is_some_and(|line| line.starts_with(&format!("  sculta {command} ")))
+}
+
+#[test]
+fn usage_check_accepts_crlf() {
+    for newline in ["\n", "\r\n"] {
+        let help = format!("USAGE:{newline}  sculta eval --strict{newline}");
+        assert!(has_usage(&help, "eval"), "{help:?}");
+
+        let error = format!("ERR: unknown subcommand 'bogus'. Run `sculta --help`.{newline}");
+        assert_eq!(
+            error.lines().collect::<Vec<_>>(),
+            ["ERR: unknown subcommand 'bogus'. Run `sculta --help`."]
+        );
+    }
+}
+
 #[test]
 fn help_is_focused_and_precedes_input_validation() {
     let main_help = sculta(&["help"]);
@@ -31,10 +53,7 @@ fn help_is_focused_and_precedes_input_validation() {
         assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
         assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
         let help = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            help.starts_with(&format!("USAGE:\n  sculta {command} ")),
-            "{help}"
-        );
+        assert!(has_usage(&help, command), "{help}");
         assert!(help.contains(expected), "{help}");
         assert!(!help.contains("--camera-path"), "{help}");
         assert_eq!(help.contains("--camera "), command == "render", "{help}");
@@ -47,8 +66,10 @@ fn unknown_help_topic_and_docs_are_usage_errors() {
     assert_eq!(unknown.status.code(), Some(2));
     assert!(unknown.stdout.is_empty());
     assert_eq!(
-        String::from_utf8_lossy(&unknown.stderr),
-        "ERR: unknown subcommand 'bogus'. Run `sculta --help`.\n"
+        String::from_utf8_lossy(&unknown.stderr)
+            .lines()
+            .collect::<Vec<_>>(),
+        ["ERR: unknown subcommand 'bogus'. Run `sculta --help`."]
     );
 
     for docs_args in [&["docs"][..], &["help", "docs"]] {
