@@ -12,6 +12,7 @@ import select
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
@@ -149,7 +150,7 @@ def collect_tests_from_module(mod: Any) -> list[TestCase]:
 
 def cargo_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = os.environ.copy()
-    if os.uname().sysname == "Darwin" and "DEVELOPER_DIR" not in env:
+    if sys.platform == "darwin" and "DEVELOPER_DIR" not in env:
         clt = "/Library/Developer/CommandLineTools"
         if pathlib.Path(clt).exists():
             env["DEVELOPER_DIR"] = clt
