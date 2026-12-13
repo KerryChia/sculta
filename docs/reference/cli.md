@@ -55,8 +55,10 @@ The default `quad` shows front, right, top and isometric views. When a projected
   `{"eye":[3,-4,2],"target":[0,0,0],"up":[0,0,1],"width":800,"height":600,"ortho_height":4}`.
   Vectors use Sculta scene units and axes (Z up). Supply exactly one vertical projection
   parameter: `ortho_height` in scene units or `fov_y_degrees` between 0 and 180.
-  Each image dimension accepts 1 through 2048 pixels. The near plane is 0.0001 times
-  the eye-to-target distance. These frames can be stored in a list for a camera path.
+  Each image dimension accepts 1 through 2048 pixels. The automatic near plane is
+  derived from mesh depth rather than eye-to-target distance, so moving the target
+  along the view axis does not change clipping. These frames can be stored in a list
+  for a camera path.
 - WASM: `sculta render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
 
 ### `draw`

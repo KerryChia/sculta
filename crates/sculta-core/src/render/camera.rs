@@ -47,12 +47,43 @@ impl Frame {
                 return Err("supply one positive ortho_height or fov_y_degrees in (0, 180)".into())
             }
         };
-        let near = direction.len() * 1e-4;
+        // The target chooses the view direction; its distance must not choose the
+        // near plane. Otherwise moving the target farther along the same ray can
+        // clip geometry that was visible a moment before. Derive the automatic
+        // near plane from the mesh instead, with a small scene-relative floor so
+        // an off-screen vertex near the eye cannot collapse f32 depth precision.
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut nearest_positive = f64::INFINITY;
         for &p in &mesh.verts {
-            let d = (p - eye).dot(axes.fwd).max(near);
-            lo = lo.min(d);
-            hi = hi.max(d);
+            let d = (p - eye).dot(axes.fwd);
+            if d.is_finite() {
+                lo = lo.min(d);
+                hi = hi.max(d);
+                if d > 0.0 {
+                    nearest_positive = nearest_positive.min(d);
+                }
+            }
+        }
+        let depth_extent = if nearest_positive.is_finite() && hi.is_finite() {
+            (hi - nearest_positive).max(0.0)
+        } else {
+            0.0
+        };
+        let fallback_near = (direction.len() * 1e-4).max(f64::MIN_POSITIVE);
+        let mut near = if nearest_positive.is_finite() {
+            (nearest_positive * 1e-4).max(depth_extent * 1e-6)
+        } else {
+            fallback_near
+        };
+        if !near.is_finite() || near <= 0.0 {
+            near = fallback_near;
+        }
+        if lo.is_finite() && hi.is_finite() {
+            lo = lo.max(near);
+            hi = hi.max(near);
+        } else {
+            lo = near;
+            hi = near;
         }
         if perspective {
             // Negative reciprocal eye distance interpolates linearly on screen.
@@ -198,10 +229,10 @@ mod tests {
             ortho_height: None,
             fov_y_degrees: Some(90.),
         };
-        let cut = Frame::new(&camera, &mesh)
-            .expect("valid camera")
-            .clip(&mesh)
-            .expect("near plane cuts mesh");
+        let mut frame = Frame::new(&camera, &mesh).expect("valid camera");
+        // Exercise clipping interpolation independently of automatic near-plane selection.
+        frame.near = 1.0;
+        let cut = frame.clip(&mesh).expect("near plane cuts mesh");
         let (quad, tri) = (&cut.faces[0], &cut.faces[1]);
         assert_eq!(quad.verts[0], tri.verts[1]);
         assert_eq!(

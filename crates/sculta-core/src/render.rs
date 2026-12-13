@@ -871,6 +871,68 @@ mod look_at_camera_tests {
     }
 
     #[test]
+    fn moving_the_target_along_the_view_axis_does_not_clip_visible_geometry() {
+        let mut mesh = make_box(1.0, 1.0, 1.0, 0);
+        mesh.translate(Vec3::new(0.0, 2.0, 0.0));
+
+        let render = |target_y: f64, perspective: bool| {
+            let camera = Camera {
+                eye: [0.0; 3],
+                target: [0.0, target_y, 0.0],
+                up: [0.0, 0.0, 1.0],
+                width: 160,
+                height: 120,
+                ortho_height: (!perspective).then_some(4.0),
+                fov_y_degrees: perspective.then_some(60.0),
+            };
+            let png = render_camera_png_bytes(&mesh, &camera).expect("render camera");
+            let drawn = RENDER_POOL.with(|pool| {
+                pool.borrow().zbuf.iter().filter(|&&depth| depth < 2.0).count()
+            });
+            (png, drawn)
+        };
+
+        for perspective in [true, false] {
+            let (near_png, near_drawn) = render(10.0, perspective);
+            let (far_png, far_drawn) = render(1.0e9, perspective);
+            assert!(near_drawn > 100, "control camera drew only {near_drawn} pixels");
+            assert_eq!(far_drawn, near_drawn, "target distance changed visible pixels");
+            assert_eq!(far_png, near_png, "target distance changed the rendered image");
+        }
+    }
+
+    #[test]
+    fn offscreen_geometry_far_behind_the_eye_does_not_clip_visible_geometry() {
+        let mut visible = make_box(1.0, 1.0, 1.0, 0);
+        visible.translate(Vec3::new(0.0, 2.0, 0.0));
+        let camera = Camera {
+            eye: [0.0; 3],
+            target: [0.0, 10.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            width: 160,
+            height: 120,
+            ortho_height: None,
+            fov_y_degrees: Some(60.0),
+        };
+        let render = |behind_y: f64| {
+            let mut mesh = visible.clone();
+            let mut behind = make_box(0.2, 0.2, 0.2, 0);
+            behind.translate(Vec3::new(0.0, behind_y, 0.0));
+            mesh.append_mesh(&behind);
+            let png = render_camera_png_bytes(&mesh, &camera).expect("render camera");
+            let drawn = RENDER_POOL.with(|pool| {
+                pool.borrow().zbuf.iter().filter(|&&depth| depth < 2.0).count()
+            });
+            (png, drawn)
+        };
+        let (near_png, near_drawn) = render(-1.0);
+        let (far_png, far_drawn) = render(-1.0e9);
+        assert!(near_drawn > 100, "control camera drew only {near_drawn} pixels");
+        assert_eq!(far_drawn, near_drawn, "behind-eye distance changed visible pixels");
+        assert_eq!(far_png, near_png, "behind-eye distance changed the rendered image");
+    }
+
+    #[test]
     fn coplanar_translucent_faces_blend_in_one_order_across_their_overlap() {
         // Two translucent boxes overlap by half: their top faces share the plane z = 0.5.
         let mut mesh = PolyMesh::new();
