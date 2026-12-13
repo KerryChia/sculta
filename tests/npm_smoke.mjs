@@ -86,6 +86,18 @@ section(flange, 0.0)
 
   // Stateful session + tx checkpoint/rollback
   const engine = await loadSculta();
+  const scaleSession = engine.createSession();
+  try {
+    scaleSession.eval("base = box(1,1,1)");
+    const before = Buffer.from(scaleSession.exportSceneBytes("glb"));
+    const place = scale => `_p = box(1,1,1)\ninst(_p, at=[(2*k,0,0) for k in range(3)], scale=${scale})`;
+    assert.throws(() => scaleSession.eval(place("[0.5,0.7,0.9]")), /ambiguous/);
+    assert.ok(before.equals(scaleSession.exportSceneBytes("glb")));
+    assert.ok(scaleSession.eval(place("[(1,2,3)]")).ok);
+  } finally {
+    scaleSession.free();
+  }
+
   const mathSession = engine.createSession();
   try {
     mathSession.eval(`
@@ -114,18 +126,6 @@ math_pow = box(0.01,0.01,0.01,at=(pow(0.374,0.242),0,0))
   } finally {
     mathSession.free();
   }
-  const scaleSession = engine.createSession();
-  try {
-    scaleSession.eval("base = box(1,1,1)");
-    const before = Buffer.from(scaleSession.exportSceneBytes("glb"));
-    const place = scale => `_p = box(1,1,1)\ninst(_p, at=[(2*k,0,0) for k in range(3)], scale=${scale})`;
-    assert.throws(() => scaleSession.eval(place("[0.5,0.7,0.9]")), /ambiguous/);
-    assert.ok(before.equals(scaleSession.exportSceneBytes("glb")));
-    assert.ok(scaleSession.eval(place("[(1,2,3)]")).ok);
-  } finally {
-    scaleSession.free();
-  }
-
   const plateSession = engine.createSession();
   try {
     plateSession.eval("plate = box(4,4,2)");
