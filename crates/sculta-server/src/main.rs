@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024; // 16 MB request cap
+const MAX_TOTAL_FACES: usize = 1_000_000; // aggregate expanded-face budget per request
 const MAX_HEADER_LINE_BYTES: usize = 16 * 1024; // 16 KB per HTTP request/header line
 const REQUEST_READ_DEADLINE: Duration = Duration::from_secs(15);
 
@@ -220,6 +221,10 @@ fn content_type_for(fmt: &str) -> &'static str {
 }
 
 fn handle_eval(body: &[u8]) -> HttpResponse {
+    handle_eval_with_total_face_budget(body, MAX_TOTAL_FACES)
+}
+
+fn handle_eval_with_total_face_budget(body: &[u8], max_total_faces: usize) -> HttpResponse {
     let t0 = Instant::now();
     let req: Value = match serde_json::from_slice(body) {
         Ok(v) => v,
@@ -253,6 +258,7 @@ fn handle_eval(body: &[u8]) -> HttpResponse {
     }
     scene.allow_fs_import = false; // Zero host filesystem access in multi-tenant server!
     scene.max_statements = 1_024;
+    scene.max_total_faces = max_total_faces;
 
     // Attach any uploaded in-memory base64 assets (for `load("item.glb")` inside scripts)
     if let Some(assets) = req.get("assets").and_then(|v| v.as_object()) {
@@ -729,6 +735,23 @@ mod tests {
         let exact = json!({"code":"p=box(2,2,2)|add(box(2,2,2),at=(1,0,0))","strict":true,"format":"json"});
         let payload: Value = serde_json::from_slice(&handle_eval(exact.to_string().as_bytes()).body).expect("JSON");
         assert_eq!(payload["boolean_approximate"], json!(false));
+    }
+
+    #[test]
+    fn eval_enforces_an_aggregate_scene_face_budget() {
+        let request = json!({
+            "code": "a=box(1,1,1)\nb=box(1,1,1)",
+            "format": "json",
+        });
+        let body = request.to_string();
+
+        let rejected = handle_eval_with_total_face_budget(body.as_bytes(), 6);
+        assert_eq!(rejected.status, 422);
+        let payload: Value = serde_json::from_slice(&rejected.body).expect("JSON");
+        assert!(payload["error"].as_str().unwrap().contains("total face"), "{payload}");
+
+        let accepted = handle_eval_with_total_face_budget(body.as_bytes(), 12);
+        assert_eq!(accepted.status, 200);
     }
 
     use std::io::Cursor;

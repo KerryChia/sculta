@@ -219,6 +219,8 @@ pub struct Scene {
     /// Boxed to keep `Scene` compact in enums (`LoadedGeometry` / `LoadedCadInput`).
     fs_import_roots: Option<Box<[std::path::PathBuf]>>,
     pub max_faces_per_part: usize,
+    /// Maximum aggregate faces after expanding lightweight instances. Zero disables the budget.
+    pub max_total_faces: usize,
     pub max_statements: usize,
     pub assets: BTreeMap<String, Vec<u8>>,
     pub query_notes: Vec<String>,
@@ -265,6 +267,7 @@ impl Scene {
             fs_import_root: None,
             fs_import_roots: None,
             max_faces_per_part: 200_000,
+            max_total_faces: 0,
             max_statements: 4_096,
             assets: BTreeMap::new(),
             query_notes: Vec::new(),
@@ -994,6 +997,7 @@ impl Scene {
         // Coordinate changes preserve face counts. Open meshes must remain available for diagnostics.
         out.strict_manifold = false;
         out.max_faces_per_part = 0;
+        out.max_total_faces = 0;
         out.allow_fs_import = self.allow_fs_import;
         out.fs_import_root = self.fs_import_root.clone();
         out.fs_import_roots = self.fs_import_roots.clone();
@@ -1030,6 +1034,7 @@ impl Scene {
         out.part_order.extend_from_slice(&self.part_order);
         out.strict_manifold = self.strict_manifold;
         out.max_faces_per_part = self.max_faces_per_part;
+        out.max_total_faces = self.max_total_faces;
         out
     }
 
@@ -1131,6 +1136,23 @@ impl Scene {
 
     pub fn part_names(&self) -> Vec<String> {
         self.parts.keys().cloned().collect()
+    }
+
+    /// Total number of faces stored across named parts (instances share prototype geometry).
+    pub fn total_faces(&self) -> usize {
+        self.parts
+            .values()
+            .fold(0usize, |total, part| total.saturating_add(part.mesh.faces.len()))
+    }
+
+    /// Total faces materialized when every lightweight instance is exported.
+    pub fn total_expanded_faces(&self) -> usize {
+        self.instances
+            .values()
+            .flatten()
+            .fold(self.total_faces(), |total, inst| {
+                total.saturating_add(inst.mesh.faces.len())
+            })
     }
 
     fn part_list_str(&self) -> String {
@@ -1503,6 +1525,22 @@ impl Scene {
                 self.max_faces_per_part
             )));
         }
+        if self.max_total_faces > 0 {
+            let replaced = self
+                .parts
+                .get(&name)
+                .map_or(0, |part| part.mesh.faces.len());
+            let projected = self
+                .total_expanded_faces()
+                .saturating_sub(replaced)
+                .saturating_add(mesh.faces.len());
+            if projected > self.max_total_faces {
+                return Err(SceneError::OpFailed(format!(
+                    "scene would have {projected} faces, exceeding total face safety budget ({})",
+                    self.max_total_faces
+                )));
+            }
+        }
         let mut certs_stamped = known_certs.is_none();
         // One fingerprint pass (or zero when `known_certs` is supplied) answers both certificates.
         let (mut si_ok, mut manifold_ok) = known_certs.unwrap_or_else(|| mesh.certificates());
@@ -1763,6 +1801,24 @@ impl Scene {
                 proto.faces.len(),
                 self.max_faces_per_part
             )));
+        }
+        if self.max_total_faces > 0 {
+            let replaced = self.instances.get(&name).map_or(0, |set| {
+                set.iter().fold(0usize, |total, inst| {
+                    total.saturating_add(inst.mesh.faces.len())
+                })
+            });
+            let added = proto.faces.len().saturating_mul(transforms.len());
+            let projected = self
+                .total_expanded_faces()
+                .saturating_sub(replaced)
+                .saturating_add(added);
+            if projected > self.max_total_faces {
+                return Err(SceneError::OpFailed(format!(
+                    "scene would have {projected} faces, exceeding total face safety budget ({})",
+                    self.max_total_faces
+                )));
+            }
         }
         let mut inv = MeshInvariants::compute(&proto);
         if inv.boundary_edges == 0 && inv.signed_volume < 0.0 {

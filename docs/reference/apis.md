@@ -12,6 +12,7 @@ Exact interface contracts verified against `wrong-nebula/sculta` `v0.4.6` (`crat
 - **Supported methods**: `initialize`, `ping`, `tools/list`, `tools/call`.
 - **Token budget**: The contributor ceiling is fewer than 800 `o200k` tokens across all four tool definitions.
 - **File-access roots (opt-in)**: start either server with `--root DIR` (repeatable) or `SCULTA_MCP_ROOT=DIR[:DIR]` to confine `eval.out`, `export.path`/`paths`, and `load()`/`import()` files to those folders. Symlinks (including dangling links) are resolved and `..` is collapsed before the check; a request with any path outside the roots is refused whole, before anything is written. Without a root the servers keep their unrestricted behaviour. The native `sculta-mcp`, `sculta-print --mcp` and `sculta-cad --mcp` exit 2 when a root is blank, a `--root` has no folder, or a root is not an existing folder. Recommended whenever an agent can be steered by untrusted content.
+- **Native MCP scene budget**: `sculta-mcp` caps a long-lived session at 2,000,000 faces after expanding lightweight instances. `tx reset` clears the scene and reapplies the cap.
 - **Relative paths** in native and npm `sculta-mcp` resolve from the launch folder if it is inside any configured root. When launched outside all configured roots, the server uses the first root for exports and imports. For example, `out: ["b.glb"]` writes `<first-root>/b.glb`.
 - **Session journals** set via `--log` or `SCULTA_MCP_LOG` keep relative paths anchored to the launch folder. If a write fails, the server warns once on stderr and keeps trying to log later calls.
 - **Same roots for `sculta-print --mcp` and `sculta-cad --mcp`**: both accept the same `--root DIR` / `SCULTA_MCP_ROOT` and apply it to every file a tool reads or writes: `input` files, `out` and `heatmap_out`, and `load()`/`import()` inside scripts. Any argument after `--mcp` other than `--root` is a usage error (exit 2), so a typo cannot start an unrestricted server.
@@ -113,6 +114,7 @@ Binary built with `cargo build --profile static-release -p sculta-server` (exclu
 | --- | --- | --- |
 | Host filesystem access | `scene.allow_fs_import = false` (assets via base64 only) | `422 Unprocessable Entity` |
 | Max statements per request | `scene.max_statements = 1_024` | `422 Unprocessable Entity` |
+| Max aggregate scene faces | `scene.max_total_faces = 1_000_000`, including expanded instances | `422 Unprocessable Entity` |
 | Max request body size | `MAX_BODY_BYTES = 16 MiB` (`16 * 1024 * 1024`) | `413 Payload Too Large` |
 | Max header line / header count | `16 KiB` per line, `128` lines, `64` unique headers | `431 Request Header Fields Too Large` |
 | Chunked request bodies | Rejected (`Content-Length` required) | `501 Not Implemented` |

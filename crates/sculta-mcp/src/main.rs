@@ -584,6 +584,7 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                     let roots = scene.fs_import_roots().to_vec();
                     let allow = scene.allow_fs_import;
                     *scene = Scene::new();
+                    scene.max_total_faces = MAX_TOTAL_FACES;
                     scene.set_fs_import_roots(roots);
                     scene.allow_fs_import = allow;
                     "OK scene reset".into()
@@ -688,6 +689,7 @@ fn write_line(out: &io::Stdout, payload: &Value) -> bool {
 }
 
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024; // matches sculta-server's request cap
+const MAX_TOTAL_FACES: usize = 2_000_000; // long-lived MCP session aggregate face budget
 
 enum Frame {
     Line(String),
@@ -775,6 +777,7 @@ fn main() {
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut scene = Scene::new();
+    scene.max_total_faces = MAX_TOTAL_FACES;
     scene.set_fs_import_roots(roots);
     let mut rec_seq: u64 = 0;
     let mut journal_warning_shown = false;
@@ -1862,6 +1865,31 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         let r = handle_tool_call(&mut scene, "eval", &json!({ "code": rattle, "strict": false }));
         assert!(!r.text.contains("invariant violation"), "{}", r.text);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn mcp_enforces_the_session_face_budget_without_state_drift() {
+        let mut scene = Scene::new();
+        scene.max_total_faces = 6;
+
+        let first = handle_tool_call(&mut scene, "eval", &json!({"code":"a=box(1,1,1)"}));
+        assert!(!first.is_error, "{}", first.text);
+        let revision = scene.revision();
+
+        let second = handle_tool_call(&mut scene, "eval", &json!({"code":"b=box(1,1,1)"}));
+        assert!(second.is_error, "{}", second.text);
+        assert!(second.text.contains("total face"), "{}", second.text);
+        assert_eq!(scene.part_names(), vec!["a"]);
+        assert_eq!(scene.revision(), revision);
+    }
+
+    #[test]
+    fn mcp_reset_reapplies_the_session_face_budget() {
+        let mut scene = Scene::new();
+        scene.max_total_faces = 0;
+        let reset = handle_tool_call(&mut scene, "tx", &json!({"action":"reset"}));
+        assert!(!reset.is_error, "{}", reset.text);
+        assert_eq!(scene.max_total_faces, MAX_TOTAL_FACES);
     }
 
     #[test]
