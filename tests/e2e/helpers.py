@@ -7,12 +7,14 @@ import json
 import math
 import os
 import pathlib
+import queue
 import re
-import select
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -25,12 +27,19 @@ E2E_DIR = REPO_ROOT / "tests" / "e2e"
 FIXTURES_DIR = E2E_DIR / "fixtures"
 RESEARCH_DIR = REPO_ROOT / "research"
 CRATES_DIR = REPO_ROOT / "crates"
+PYTHON = sys.executable
 
-BASELINE_SIZES = {
-    "sculta": 1818160,
-    "sculta-mcp": 1775040,
-    "wasm": 786102,
+# Release artifact sizes vary by platform, toolchain, and optional wasm-opt.
+ARTIFACT_SIZE_BOUNDS = {
+    "sculta": (100_000, 8 * 1024 * 1024),
+    "sculta-mcp": (100_000, 8 * 1024 * 1024),
+    "wasm": (100_000, 3 * 1024 * 1024),
 }
+
+
+def artifact_size_is_valid(name: str, size: int) -> bool:
+    minimum, maximum = ARTIFACT_SIZE_BOUNDS[name]
+    return minimum <= size <= maximum
 
 EXPECTED_PRINTER_VOLUMES_MM: dict[str, tuple[float, float, float]] = {
     "bambu_a1_mini": (180.0, 180.0, 180.0),
@@ -149,7 +158,7 @@ def collect_tests_from_module(mod: Any) -> list[TestCase]:
 
 def cargo_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = os.environ.copy()
-    if os.uname().sysname == "Darwin" and "DEVELOPER_DIR" not in env:
+    if sys.platform == "darwin" and "DEVELOPER_DIR" not in env:
         clt = "/Library/Developer/CommandLineTools"
         if pathlib.Path(clt).exists():
             env["DEVELOPER_DIR"] = clt
@@ -177,11 +186,14 @@ def run_cmd(
     )
 
 
+def _binary_name(name: str) -> str:
+    return f"{name}.exe" if sys.platform == "win32" else name
+
 def find_sculta_bin() -> pathlib.Path:
     for candidate in (
         os.environ.get("SCULTA_BIN"),
-        str(REPO_ROOT / "target" / "release" / "sculta"),
-        str(REPO_ROOT / "target" / "debug" / "sculta"),
+        str(REPO_ROOT / "target" / "release" / _binary_name("sculta")),
+        str(REPO_ROOT / "target" / "debug" / _binary_name("sculta")),
     ):
         if candidate and pathlib.Path(candidate).is_file():
             return pathlib.Path(candidate)
@@ -191,8 +203,8 @@ def find_sculta_bin() -> pathlib.Path:
 def find_sculta_mcp_bin() -> pathlib.Path:
     for candidate in (
         os.environ.get("SCULTA_MCP_BIN"),
-        str(REPO_ROOT / "target" / "release" / "sculta-mcp"),
-        str(REPO_ROOT / "target" / "debug" / "sculta-mcp"),
+        str(REPO_ROOT / "target" / "release" / _binary_name("sculta-mcp")),
+        str(REPO_ROOT / "target" / "debug" / _binary_name("sculta-mcp")),
     ):
         if candidate and pathlib.Path(candidate).is_file():
             return pathlib.Path(candidate)
@@ -211,7 +223,7 @@ def find_sculta_print_bin() -> pathlib.Path:
     if _SCULTA_PRINT_BUILT is not None and _SCULTA_PRINT_BUILT.is_file():
         return _SCULTA_PRINT_BUILT
 
-    release_bin = REPO_ROOT / "target" / "release" / "sculta-print"
+    release_bin = REPO_ROOT / "target" / "release" / _binary_name("sculta-print")
     if release_bin.is_file():
         _SCULTA_PRINT_BUILT = release_bin
         return release_bin
@@ -238,7 +250,7 @@ def find_sculta_print_bin() -> pathlib.Path:
             _SCULTA_PRINT_BUILT = release_bin
             return release_bin
 
-    debug_bin = REPO_ROOT / "target" / "debug" / "sculta-print"
+    debug_bin = REPO_ROOT / "target" / "debug" / _binary_name("sculta-print")
     if debug_bin.is_file():
         _SCULTA_PRINT_BUILT = debug_bin
         return debug_bin
@@ -385,6 +397,8 @@ class McpClient:
         self.timeout = timeout
         self.proc: subprocess.Popen[str] | None = None
         self._next_id = 1
+        self._lines: queue.Queue[str | None] = queue.Queue()
+        self._reader: threading.Thread | None = None
 
     def __enter__(self) -> "McpClient":
         self.proc = subprocess.Popen(
@@ -397,7 +411,17 @@ class McpClient:
             bufsize=1,
             env=cargo_env(),
         )
+        self._reader = threading.Thread(target=self._pump_stdout, daemon=True)
+        self._reader.start()
         return self
+
+    def _pump_stdout(self) -> None:
+        assert self.proc and self.proc.stdout
+        try:
+            for line in self.proc.stdout:
+                self._lines.put(line.rstrip("\r\n"))
+        finally:
+            self._lines.put(None)
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
         if self.proc is not None:
@@ -411,18 +435,15 @@ class McpClient:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait(timeout=3.0)
+            if self._reader is not None:
+                self._reader.join(timeout=1.0)
 
     def _read_line(self, timeout: float | None = None) -> str | None:
-        assert self.proc and self.proc.stdout
         wait = self.timeout if timeout is None else timeout
-        fd = self.proc.stdout.fileno()
-        ready, _, _ = select.select([fd], [], [], wait)
-        if not ready:
+        try:
+            return self._lines.get(timeout=wait)
+        except queue.Empty:
             return None
-        line = self.proc.stdout.readline()
-        if line == "":
-            return None
-        return line.rstrip("\r\n")
 
     def send_raw(self, raw_line: str, *, expect_response: bool = True, wait: float | None = None) -> Any:
         assert self.proc and self.proc.stdin

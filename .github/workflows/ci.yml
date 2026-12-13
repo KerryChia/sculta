@@ -45,6 +45,21 @@ jobs:
       - name: Build WASM and run npm smoke tests
         run: npm run build:wasm && npm test
 
+  windows-smoke:
+    name: Windows portability smoke
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+      - name: Run Windows portability regressions
+        run: cargo test --locked -p sculta-cli --test e2e_helper_portability
+      - name: Run npm and MCP smoke tests
+        run: npm test
+
   local-path-guard:
     name: Local path guard
     runs-on: ubuntu-latest

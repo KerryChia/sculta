@@ -54,10 +54,10 @@ def _assert_records_present(records: list[dict], groups: list[tuple[str, ...]], 
 
 def _run_query_rag(query: str, *, domain: str | None = None, top_k: int = 5, db_path: pathlib.Path | None = None) -> str:
     script = h.require_research_file("rag/query_rag.py")
-    help_proc = h.run_cmd(["python3", str(script), "--help"])
+    help_proc = h.run_cmd([h.PYTHON, str(script), "--help"])
     help_text = (help_proc.stdout + "\n" + help_proc.stderr).lower()
 
-    cmd = ["python3", str(script)]
+    cmd = [h.PYTHON, str(script)]
     if "--query" in help_text:
         cmd.extend(["--query", query])
     elif "-q " in help_text or "-q," in help_text:
@@ -152,7 +152,7 @@ def _assert_query_rag_domain_hits(
 
 def _run_validate_kb_json() -> dict:
     p = h.require_research_file("scripts/validate_kb.py")
-    proc = h.run_cmd(["python3", str(p), "--json"])
+    proc = h.run_cmd([h.PYTHON, str(p), "--json"])
     assert proc.returncode == 0, f"validate_kb.py --json failed:\n{proc.stdout}\n{proc.stderr}"
     try:
         report = json.loads(proc.stdout)
@@ -509,7 +509,7 @@ def t1_11_1() -> None:
 @h.test_case(id="T1-11-2", tier=1, feature_id="#11", title="validate_kb.py exits 0 on repo KB", requires=("research",))
 def t1_11_2() -> None:
     p = h.require_research_file("scripts/validate_kb.py")
-    proc = h.run_cmd(["python3", str(p)])
+    proc = h.run_cmd([h.PYTHON, str(p)])
     assert proc.returncode == 0, f"validate_kb.py failed:\n{proc.stdout}\n{proc.stderr}"
 
 
@@ -572,10 +572,10 @@ def t1_11_4() -> None:
 @h.test_case(id="T1-11-5", tier=1, feature_id="#11", title="validate_kb.py exercises sample queries across all 3 domains", requires=("research",))
 def t1_11_5() -> None:
     p = h.require_research_file("scripts/validate_kb.py")
-    help_proc = h.run_cmd(["python3", str(p), "--help"])
+    help_proc = h.run_cmd([h.PYTHON, str(p), "--help"])
     help_text = (help_proc.stdout + "\n" + help_proc.stderr).lower()
     if "--json" in help_text:
-        proc = h.run_cmd(["python3", str(p), "--json"])
+        proc = h.run_cmd([h.PYTHON, str(p), "--json"])
         assert proc.returncode == 0, f"validate_kb.py --json failed:\n{proc.stdout}\n{proc.stderr}"
         report = json.loads(proc.stdout)
         assert report.get("status") == "pass", f"Unexpected validate_kb.py status: {report.get('status')!r}"
@@ -589,7 +589,7 @@ def t1_11_5() -> None:
                 for q in rag_queries
             ), f"validate_kb.py --json missing passing query for domain {dom!r}"
     else:
-        proc = h.run_cmd(["python3", str(p)])
+        proc = h.run_cmd([h.PYTHON, str(p)])
         assert proc.returncode == 0
         combined = (proc.stdout + proc.stderr).lower()
         assert "software" in combined and "manufacturer" in combined and "paper" in combined
@@ -627,7 +627,7 @@ def t1_12_4() -> None:
 @h.test_case(id="T1-12-5", tier=1, feature_id="#12", title="bench_efficiency.py exists & runs exiting 0", requires=("research",))
 def t1_12_5() -> None:
     p = h.require_research_file("scripts/bench_efficiency.py")
-    proc = h.run_cmd(["python3", str(p)], timeout=120.0)
+    proc = h.run_cmd([h.PYTHON, str(p)], timeout=120.0)
     assert proc.returncode == 0, f"bench_efficiency.py failed:\n{proc.stdout}\n{proc.stderr}"
     assert proc.stdout.strip(), "bench_efficiency.py produced empty stdout"
 

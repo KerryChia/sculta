@@ -183,7 +183,7 @@ def t4_03() -> None:
     )
     for q_text, exp_domain, exp_eid in cli_cases:
         proc = h.run_cmd(
-            ["python3", str(script), "--query", q_text, "--domain", exp_domain, "--top-k", "5", "--json"]
+            [h.PYTHON, str(script), "--query", q_text, "--domain", exp_domain, "--top-k", "5", "--json"]
         )
         assert proc.returncode == 0, f"query_rag.py CLI failed on {q_text!r}: {proc.stderr}"
         payload = json.loads(proc.stdout)
@@ -274,8 +274,8 @@ def t4_03() -> None:
 def t4_04() -> None:
     bench = h.require_research_file("scripts/bench_efficiency.py")
     t0 = time.monotonic()
-    p1 = h.run_cmd(["python3", str(bench), "--runs", "3", "--rag-runs", "3", "--json"], timeout=120.0)
-    p2 = h.run_cmd(["python3", str(bench), "--runs", "3", "--rag-runs", "3", "--json"], timeout=120.0)
+    p1 = h.run_cmd([h.PYTHON, str(bench), "--runs", "3", "--rag-runs", "3", "--json"], timeout=120.0)
+    p2 = h.run_cmd([h.PYTHON, str(bench), "--runs", "3", "--rag-runs", "3", "--json"], timeout=120.0)
     assert p1.returncode == 0, f"bench_efficiency.py run 1 failed: {p1.stderr}"
     assert p2.returncode == 0, f"bench_efficiency.py run 2 failed: {p2.stderr}"
     assert (time.monotonic() - t0) < 120.0, "Dual bench_efficiency.py runs exceeded 120s"
@@ -329,9 +329,9 @@ def t4_05() -> None:
     sculta_sz = h.find_sculta_bin().stat().st_size
     mcp_sz = h.find_sculta_mcp_bin().stat().st_size
     wasm_sz = (h.REPO_ROOT / "wasm" / "sculta.wasm").stat().st_size
-    assert sculta_sz == h.BASELINE_SIZES["sculta"], f"sculta size {sculta_sz} != {h.BASELINE_SIZES['sculta']}"
-    assert mcp_sz == h.BASELINE_SIZES["sculta-mcp"], f"sculta-mcp size {mcp_sz} != {h.BASELINE_SIZES['sculta-mcp']}"
-    assert wasm_sz == h.BASELINE_SIZES["wasm"], f"wasm/sculta.wasm size {wasm_sz} != {h.BASELINE_SIZES['wasm']}"
+    assert h.artifact_size_is_valid("sculta", sculta_sz), f"sculta size out of bounds: {sculta_sz}"
+    assert h.artifact_size_is_valid("sculta-mcp", mcp_sz), f"sculta-mcp size out of bounds: {mcp_sz}"
+    assert h.artifact_size_is_valid("wasm", wasm_sz), f"wasm/sculta.wasm size out of bounds: {wasm_sz}"
 
     cargo_toml = (h.REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
     m_def = re.search(r"default-members\s*=\s*\[([^\]]*)\]", cargo_toml, re.DOTALL)
