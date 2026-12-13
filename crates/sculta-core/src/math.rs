@@ -56,15 +56,39 @@ impl Vec3 {
         self.dot(self)
     }
 
+    /// Euclidean length without overflowing or underflowing the squared norm.
     #[inline]
     pub fn len(self) -> f64 {
-        self.len_sq().sqrt()
+        let len_sq = self.len_sq();
+        // Keep the common case cheap. Squared subnormals have already lost too much
+        // precision, and squared large values may be infinite, so scale those first.
+        if len_sq >= f64::MIN_POSITIVE && len_sq.is_finite() {
+            return len_sq.sqrt();
+        }
+        let scale = self.x.abs().max(self.y.abs()).max(self.z.abs());
+        if scale == 0.0 || !scale.is_finite() {
+            return len_sq.sqrt();
+        }
+        let x = self.x / scale;
+        let y = self.y / scale;
+        let z = self.z / scale;
+        scale * (x * x + y * y + z * z).sqrt()
     }
 
+    /// Unit direction, including finite vectors whose squared norm or length is not
+    /// representable. Zero and non-finite vectors normalize to [`Self::ZERO`].
     #[inline]
     pub fn normalized(self) -> Self {
         let l = self.len();
-        if l > 1e-15 { self / l } else { Self::ZERO }
+        if l.is_finite() && l > 0.0 {
+            return self / l;
+        }
+        let scale = self.x.abs().max(self.y.abs()).max(self.z.abs());
+        if scale == 0.0 || !scale.is_finite() {
+            return Self::ZERO;
+        }
+        let scaled = self / scale;
+        scaled / scaled.len()
     }
 
     #[inline]
