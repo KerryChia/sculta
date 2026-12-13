@@ -178,11 +178,14 @@ def run_cmd(
     )
 
 
+def _binary_name(name: str) -> str:
+    return f"{name}.exe" if sys.platform == "win32" else name
+
 def find_sculta_bin() -> pathlib.Path:
     for candidate in (
         os.environ.get("SCULTA_BIN"),
-        str(REPO_ROOT / "target" / "release" / "sculta"),
-        str(REPO_ROOT / "target" / "debug" / "sculta"),
+        str(REPO_ROOT / "target" / "release" / _binary_name("sculta")),
+        str(REPO_ROOT / "target" / "debug" / _binary_name("sculta")),
     ):
         if candidate and pathlib.Path(candidate).is_file():
             return pathlib.Path(candidate)
@@ -192,8 +195,8 @@ def find_sculta_bin() -> pathlib.Path:
 def find_sculta_mcp_bin() -> pathlib.Path:
     for candidate in (
         os.environ.get("SCULTA_MCP_BIN"),
-        str(REPO_ROOT / "target" / "release" / "sculta-mcp"),
-        str(REPO_ROOT / "target" / "debug" / "sculta-mcp"),
+        str(REPO_ROOT / "target" / "release" / _binary_name("sculta-mcp")),
+        str(REPO_ROOT / "target" / "debug" / _binary_name("sculta-mcp")),
     ):
         if candidate and pathlib.Path(candidate).is_file():
             return pathlib.Path(candidate)
@@ -212,7 +215,7 @@ def find_sculta_print_bin() -> pathlib.Path:
     if _SCULTA_PRINT_BUILT is not None and _SCULTA_PRINT_BUILT.is_file():
         return _SCULTA_PRINT_BUILT
 
-    release_bin = REPO_ROOT / "target" / "release" / "sculta-print"
+    release_bin = REPO_ROOT / "target" / "release" / _binary_name("sculta-print")
     if release_bin.is_file():
         _SCULTA_PRINT_BUILT = release_bin
         return release_bin
@@ -239,7 +242,7 @@ def find_sculta_print_bin() -> pathlib.Path:
             _SCULTA_PRINT_BUILT = release_bin
             return release_bin
 
-    debug_bin = REPO_ROOT / "target" / "debug" / "sculta-print"
+    debug_bin = REPO_ROOT / "target" / "debug" / _binary_name("sculta-print")
     if debug_bin.is_file():
         _SCULTA_PRINT_BUILT = debug_bin
         return debug_bin
