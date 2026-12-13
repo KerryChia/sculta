@@ -5,6 +5,7 @@
 //! bores/bosses, symmetry, and wall thickness without blind coordinate guesswork.
 
 use crate::analytic::AnalyticSurface;
+use crate::bvh4::Bvh4;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
 use crate::units::Unit;
@@ -734,6 +735,62 @@ fn detect_cylinders(
         let u = ref_v.cross(axis).normalized();
         let v = axis.cross(u);
 
+        // Sphere equator bands can look circular in projection, but their boundary normals
+        // tilt axially. Detect that case before the expensive vertex sort and circle fit.
+        // The authoritative check below still uses the exact vertex-derived height/radius.
+        let smooth_tilt_cos = 25.0_f64.to_radians().cos();
+        let mut smooth_tilted_neighbors = 0usize;
+        let mut pos_axial_bend = 0usize;
+        let mut neg_axial_bend = 0usize;
+        for &pid in &cluster {
+            let mut has_tilted = false;
+            for &nb in &patch_adj[pid] {
+                if cluster_set.contains(&nb) {
+                    continue;
+                }
+                let n_ax = patches[nb].normal.dot(axis);
+                if n_ax.abs() > 0.06
+                    && patches[pid].normal.dot(patches[nb].normal) >= smooth_tilt_cos
+                {
+                    has_tilted = true;
+                    let dt = (patches[nb].centroid - patches[pid].centroid).dot(axis);
+                    let bend = n_ax * if dt >= 0.0 { 1.0 } else { -1.0 };
+                    if bend > 0.06 {
+                        pos_axial_bend += 1;
+                    } else if bend < -0.06 {
+                        neg_axial_bend += 1;
+                    }
+                }
+            }
+            if has_tilted {
+                smooth_tilted_neighbors += 1;
+            }
+        }
+        let centroid_pts: Vec<(f64, f64)> = cluster
+            .iter()
+            .map(|&pid| {
+                let c = patches[pid].centroid;
+                (c.dot(u), c.dot(v))
+            })
+            .collect();
+        let axial_min = cluster
+            .iter()
+            .map(|&pid| patches[pid].centroid.dot(axis))
+            .fold(f64::INFINITY, f64::min);
+        let axial_max = cluster
+            .iter()
+            .map(|&pid| patches[pid].centroid.dot(axis))
+            .fold(f64::NEG_INFINITY, f64::max);
+        if let Some((_, _, centroid_radius)) = fit_circle_2d(&centroid_pts) {
+            if centroid_radius.is_finite()
+                && centroid_radius > 0.0
+                && smooth_tilted_neighbors * 2 >= cluster.len()
+                && axial_max - axial_min < 0.15 * centroid_radius
+            {
+                continue;
+            }
+        }
+
         // Gather unique vertices in cluster and project to (x, y, t).
         let mut vert_ids: Vec<usize> = Vec::new();
         let mut face_count = 0usize;
@@ -834,32 +891,6 @@ fn detect_cylinders(
         }
 
         // Guard against equatorial bands on spheres and curved-axis tube slices on tori.
-        let smooth_tilt_cos = 25.0_f64.to_radians().cos();
-        let mut smooth_tilted_neighbors = 0usize;
-        let mut pos_axial_bend = 0usize;
-        let mut neg_axial_bend = 0usize;
-        for &pid in &cluster {
-            let mut has_tilted = false;
-            for &nb in &patch_adj[pid] {
-                if cluster_set.contains(&nb) {
-                    continue;
-                }
-                let n_ax = patches[nb].normal.dot(axis);
-                if n_ax.abs() > 0.06 && patches[pid].normal.dot(patches[nb].normal) >= smooth_tilt_cos {
-                    has_tilted = true;
-                    let dt = (patches[nb].centroid - patches[pid].centroid).dot(axis);
-                    let bend = n_ax * if dt >= 0.0 { 1.0 } else { -1.0 };
-                    if bend > 0.06 {
-                        pos_axial_bend += 1;
-                    } else if bend < -0.06 {
-                        neg_axial_bend += 1;
-                    }
-                }
-            }
-            if has_tilted {
-                smooth_tilted_neighbors += 1;
-            }
-        }
         // Mixed +/- axial curvature across the ring boundary indicates a curved tube/torus;
         // short bands with mostly smooth tilted neighbors indicate a sphere equator strip.
         if (pos_axial_bend >= 2 && neg_axial_bend >= 2)
@@ -1007,46 +1038,91 @@ fn detect_symmetry(
         }
     }
 
-    let mut tris_cache: Option<Vec<([Vec3; 3], Aabb)>> = None;
-    let point_on_surface = |p: Vec3, cache: &mut Option<Vec<([Vec3; 3], Aabb)>>| -> bool {
-        let tris = cache.get_or_insert_with(|| {
-            let mut out = Vec::with_capacity(mesh.faces.len() * 2);
-            for (fi, &ok) in face_valid.iter().enumerate() {
-                if !ok {
-                    continue;
+    // Mirrored vertices normally hit the spatial hash. Face centroids and asymmetrically
+    // tessellated imports fall back to a surface-distance query, so index those triangles once
+    // instead of rescanning the entire mesh for every probe (up to 3 * (2048 + 1024) probes).
+    type TriangleAabb = ([Vec3; 3], Aabb);
+    type TriangleCache = (Vec<TriangleAabb>, Option<Bvh4>);
+    let mut tris_cache: Option<TriangleCache> = None;
+    let mut candidates = Vec::new();
+    let point_on_surface =
+        |p: Vec3,
+         cache: &mut Option<TriangleCache>,
+         candidates: &mut Vec<u32>|
+         -> bool {
+            let (tris, bvh) = cache.get_or_insert_with(|| {
+                let mut out = Vec::with_capacity(mesh.faces.len() * 2);
+                for (fi, &ok) in face_valid.iter().enumerate() {
+                    if !ok {
+                        continue;
+                    }
+                    for [a, b, c] in mesh.triangulate_face(fi) {
+                        let va = mesh.verts[a];
+                        let vb = mesh.verts[b];
+                        let vc = mesh.verts[c];
+                        out.push((
+                            [va, vb, vc],
+                            Aabb {
+                                min: va.min(vb).min(vc),
+                                max: va.max(vb).max(vc),
+                            },
+                        ));
+                    }
                 }
-                for [a, b, c] in mesh.triangulate_face(fi) {
-                    let va = mesh.verts[a];
-                    let vb = mesh.verts[b];
-                    let vc = mesh.verts[c];
-                    out.push((
-                        [va, vb, vc],
-                        Aabb {
-                            min: va.min(vb).min(vc),
-                            max: va.max(vb).max(vc),
+                // A BVH costs more than a linear scan for tiny meshes. Very large coordinates
+                // retain the exact f64 scan because Bvh4's broad phase stores f32 bounds.
+                let use_bvh = out.len() >= 64
+                    && bb.min.x.abs() <= 1e18
+                    && bb.min.y.abs() <= 1e18
+                    && bb.min.z.abs() <= 1e18
+                    && bb.max.x.abs() <= 1e18
+                    && bb.max.y.abs() <= 1e18
+                    && bb.max.z.abs() <= 1e18;
+                let bvh = use_bvh.then(|| {
+                    Bvh4::build(
+                        out.len(),
+                        |i| out[i].1,
+                        |i| {
+                            let [a, b, c] = out[i].0;
+                            a + b + c
                         },
-                    ));
+                    )
+                });
+                (out, bvh)
+            });
+            if let Some(bvh) = bvh {
+                let query = Aabb {
+                    min: p - Vec3::splat(tol),
+                    max: p + Vec3::splat(tol),
+                };
+                bvh.query_aabb(&query, 0.0, candidates);
+                for &idx in candidates.iter() {
+                    let (tri, _) = tris[idx as usize];
+                    let q = crate::spatial::closest_pt_on_tri(p, tri[0], tri[1], tri[2]);
+                    if (p - q).len_sq() <= tol2 {
+                        return true;
+                    }
                 }
+                false
+            } else {
+                for &(tri, ref tbb) in tris.iter() {
+                    if p.x < tbb.min.x - tol
+                        || p.x > tbb.max.x + tol
+                        || p.y < tbb.min.y - tol
+                        || p.y > tbb.max.y + tol
+                        || p.z < tbb.min.z - tol
+                        || p.z > tbb.max.z + tol
+                    {
+                        continue;
+                    }
+                    let q = crate::spatial::closest_pt_on_tri(p, tri[0], tri[1], tri[2]);
+                    if (p - q).len_sq() <= tol2 {
+                        return true;
+                    }
+                }
+                false
             }
-            out
-        });
-        for &(tri, ref tbb) in tris.iter() {
-            if p.x < tbb.min.x - tol
-                || p.x > tbb.max.x + tol
-                || p.y < tbb.min.y - tol
-                || p.y > tbb.max.y + tol
-                || p.z < tbb.min.z - tol
-                || p.z > tbb.max.z + tol
-            {
-                continue;
-            }
-            let q = crate::spatial::closest_pt_on_tri(p, tri[0], tri[1], tri[2]);
-            if (p - q).len_sq() <= tol2 {
-                return true;
-            }
-        }
-        false
-    };
+        };
 
     let v_stride = (mesh.verts.len() / 2048).max(1);
     let f_stride = (mesh.faces.len() / 1024).max(1);
@@ -1086,7 +1162,7 @@ fn detect_symmetry(
                     }
                 }
             }
-            if !found && !point_on_surface(mirrored, &mut tris_cache) {
+            if !found && !point_on_surface(mirrored, &mut tris_cache, &mut candidates) {
                 misses += 1;
                 if misses > max_misses {
                     return false;
@@ -1111,7 +1187,7 @@ fn detect_symmetry(
                 continue;
             }
             f_checked += 1;
-            if !point_on_surface(mirror(c), &mut tris_cache) {
+            if !point_on_surface(mirror(c), &mut tris_cache, &mut candidates) {
                 f_misses += 1;
                 if f_misses > max_f_misses {
                     return false;
