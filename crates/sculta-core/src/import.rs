@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_IMPORT_FACES: usize = 200_000;
+const MAX_IMPORT_VERTS: usize = MAX_IMPORT_FACES * 3;
 
 fn ensure_outward_winding_if_closed(mesh: &mut PolyMesh) {
     let inv = crate::invariants::MeshInvariants::compute(mesh);
@@ -77,6 +78,9 @@ pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
         let mut parts = l.split_whitespace();
         let Some(tag) = parts.next() else { continue };
         if tag == "v" {
+            if raw_verts.len() >= MAX_IMPORT_VERTS {
+                return Err(format!("OBJ exceeds max vertex budget ({MAX_IMPORT_VERTS})"));
+            }
             let x: f64 = parts.next().ok_or("OBJ v missing x")?.parse().map_err(|e| format!("OBJ v x: {e}"))?;
             let y: f64 = parts.next().ok_or("OBJ v missing y")?.parse().map_err(|e| format!("OBJ v y: {e}"))?;
             let z: f64 = parts.next().ok_or("OBJ v missing z")?.parse().map_err(|e| format!("OBJ v z: {e}"))?;
@@ -112,7 +116,7 @@ pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
                 raw_face.push(vi);
             }
             if raw_face.len() < 3 {
-                continue;
+                return Err("OBJ face must contain at least 3 vertices".into());
             }
             face_count += 1;
             let mut face_verts: SmallVec<[usize; 4]> = SmallVec::with_capacity(raw_face.len());
