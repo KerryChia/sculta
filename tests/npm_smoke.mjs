@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, statSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, statSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,12 @@ import {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
 const tmp = mkdtempSync(join(tmpdir(), "sculta-npm-test-"));
+
+// Windows requires elevation for file/directory symlinks, but junctions work for tests.
+function testLink(target, path, directory = false) {
+  const type = process.platform === "win32" ? "junction" : directory ? "dir" : "file";
+  symlinkSync(target, path, type);
+}
 
 function sceneNodeNames(path) {
   const glb = readFileSync(path);
@@ -680,6 +686,97 @@ section(flange, 0.0)
   const topViewBytes = await renderPng(twoPartCode, 128, { scene: true, view: "top", strict: true });
   assert.equal(topViewBytes[0], 0x89);
   assert.equal(topViewBytes[1], 0x50);
+  // Output target collisions must fail before an existing file is replaced.
+  const collisionCases = [
+    {
+      name: "duplicate.glb",
+      args: ["eval", "--out", "duplicate.glb", "--out", "./duplicate.glb", "-"],
+      sentinel: "previous export",
+      pattern: /duplicate output path/,
+    },
+    {
+      name: "duplicate.png",
+      args: ["eval", "--out", "duplicate.png", "--render", "./duplicate.png", "-"],
+      sentinel: "previous preview",
+      pattern: /duplicate output path/,
+    },
+    {
+      name: "duplicate.svg",
+      args: ["eval", "--out", "duplicate.svg", "--draw", "./duplicate.svg", "-"],
+      sentinel: "previous drawing",
+      pattern: /duplicate output path/,
+    },
+  ];
+  for (const testCase of collisionCases) {
+    const path = join(tmp, testCase.name);
+    writeFileSync(path, testCase.sentinel);
+    const result = spawnSync(process.execPath, [cli, ...testCase.args], {
+      ...boxInput,
+      cwd: tmp,
+    });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, testCase.pattern);
+    assert.equal(readFileSync(path, "utf8"), testCase.sentinel);
+  }
+  for (const [canonical, alias] of [
+    ["quad", "ALL"],
+    ["front", "f"],
+    ["back", "b"],
+    ["right", "r"],
+    ["left", "l"],
+    ["top", "t"],
+    ["iso", "HERO"],
+  ]) {
+    const canonicalPath = join(tmp, `view-${canonical}.png`);
+    const aliasPath = join(tmp, `view-${canonical}-alias.png`);
+    for (const [view, path] of [[canonical, canonicalPath], [alias, aliasPath]]) {
+      execFileSync(
+        process.execPath,
+        [cli, "eval", "--render", path, "--view", view, "--size", "128", "-"],
+        { input: boxInput.input }
+      );
+    }
+    assert.deepEqual(readFileSync(aliasPath), readFileSync(canonicalPath), `${alias} should match ${canonical}`);
+  }
+
+  const firstBeforeBadView = join(tmp, "before-bad-view.glb");
+  const laterBadView = join(tmp, "later-bad-view.png");
+  writeFileSync(firstBeforeBadView, "previous export");
+  const badViewRun = spawnSync(
+    process.execPath,
+    [cli, "eval", "--out", "before-bad-view.glb", "--out", "later-bad-view.png", "--view", "sideways", "-"],
+    { ...boxInput, cwd: tmp }
+  );
+  assert.equal(badViewRun.status, 2, badViewRun.stderr);
+  assert.match(badViewRun.stderr, /invalid --view/);
+  assert.equal(readFileSync(firstBeforeBadView, "utf8"), "previous export");
+  assert.equal(existsSync(laterBadView), false);
+
+  const hardLinkSource = join(tmp, "hardlink-source.glb");
+  const hardLinkAlias = join(tmp, "hardlink-alias.glb");
+  writeFileSync(hardLinkSource, "previous export");
+  linkSync(hardLinkSource, hardLinkAlias);
+  const hardLinkCollision = spawnSync(
+    process.execPath,
+    [cli, "eval", "--out", "hardlink-source.glb", "--out", "hardlink-alias.glb", "-"],
+    { ...boxInput, cwd: tmp }
+  );
+  assert.equal(hardLinkCollision.status, 2, hardLinkCollision.stderr);
+  assert.match(hardLinkCollision.stderr, /duplicate output path/);
+  assert.equal(readFileSync(hardLinkSource, "utf8"), "previous export");
+
+  const collidingScript = join(tmp, "source.glb");
+  const scriptSource = "part = box(1,1,1)\n";
+  writeFileSync(collidingScript, scriptSource);
+  const inputCollision = spawnSync(
+    process.execPath,
+    [cli, "eval", "--out", "source.glb", "source.glb"],
+    { cwd: tmp, encoding: "utf-8" }
+  );
+  assert.equal(inputCollision.status, 2, inputCollision.stderr);
+  assert.match(inputCollision.stderr, /input path/);
+  assert.equal(readFileSync(collidingScript, "utf-8"), scriptSource);
+
   console.log("PASS 3/5: CLI bin/sculta.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg)");
 
   // 3. Test every recipe inside SKILL.md via npm WASM CLI + verify packaged docs/llms.txt links (#102, #103)
@@ -1101,8 +1198,8 @@ section(flange, 0.0)
   const outsideDir = join(tmp, "outside");
   mkdirSync(rootDir, { recursive: true });
   mkdirSync(outsideDir, { recursive: true });
-  symlinkSync(outsideDir, join(rootDir, "link"));
-  symlinkSync(join(outsideDir, "dangling-target.stl"), join(rootDir, "dangling.stl"));
+  testLink(outsideDir, join(rootDir, "link"), true);
+  testLink(join(outsideDir, "dangling-target.stl"), join(rootDir, "dangling.stl"));
   const rootReqs = [
     { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "eval", arguments: { code: "r = box(1,1,1)", out: [join(rootDir, "in.stl"), join(outsideDir, "out.stl")] } } },
     { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "export", arguments: { path: join(rootDir, "link", "via-link.stl") } } },
@@ -1136,45 +1233,48 @@ section(flange, 0.0)
   assert.equal(existsSync(join(outsideDir, "dangling-target.stl")), false);
   assert.equal(rootResponses[5].result.isError, true); // scene empty after refused eval, but path accepted
   assert.ok(rootResponses[5].result.content[0].text.includes("no parts"), rootResponses[5].result.content[0].text);
-  // A .blend goes where the root check said it would: root/deep links to root/x/y/z, so
-  // root/deep/../../newdir is root/x/newdir on disk, not tmp/newdir as read on paper.
-  // A stand-in Blender writes the file named in save_as_mainfile.
-  mkdirSync(join(rootDir, "x", "y", "z"), { recursive: true });
-  symlinkSync(join(rootDir, "x", "y", "z"), join(rootDir, "deep"));
-  const fakeBlender = join(tmp, "fake-blender.cjs");
-  writeFileSync(
-    fakeBlender,
-    "#!/usr/bin/env node\nconst m = process.argv.at(-1).match(/save_as_mainfile\\(filepath=(\".*\")\\)/);\nrequire(\"fs\").writeFileSync(JSON.parse(m[1]), \"BLEND\");\n",
-    { mode: 0o755 }
-  );
-  const fakeBrokenBlender = join(__dirname, "fixtures", "blender-python-error.sh");
-  const failedBlend = join(rootDir, "failed.blend");
-  const failedBlendRun = spawnSync(process.execPath, [join(ROOT, "bin", "sculta.mjs"), "eval", "--json", "--out", failedBlend], {
-    input: "p = box(1,1,1)\n",
-    env: { ...process.env, BLENDER_BIN: fakeBrokenBlender },
-    encoding: "utf-8",
-  });
-  assert.equal(failedBlendRun.status, 1, failedBlendRun.stdout);
-  assert.match(JSON.parse(failedBlendRun.stdout).error, /Simulated Blender Python exception/);
-  assert.equal(existsSync(failedBlend), false);
-  const blendReqs = [
-    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "eval", arguments: { code: "r = box(1,1,1)" } } },
-    { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "export", arguments: { path: rootDir + "/deep/../../newdir/b.blend" } } },
-    // root/link/.. is tmp on disk, though it reads as root on paper.
-    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "export", arguments: { path: rootDir + "/link/../escape.stl" } } },
-  ];
-  const blendRun = spawnSync(process.execPath, [join(ROOT, "bin", "sculta-mcp.mjs"), "--root", rootDir], {
-    input: blendReqs.map((r) => JSON.stringify(r)).join("\n") + "\n",
-    env: { ...process.env, BLENDER_BIN: fakeBlender },
-    encoding: "utf-8",
-  });
-  const [, blendResp, escapeResp] = blendRun.stdout.trim().split("\n").map((l) => JSON.parse(l));
-  const blendText = blendResp.result.content[0].text;
-  const escapeText = escapeResp.result.content[0].text;
-  assert.ok(escapeText.includes("outside the allowed --root"), escapeText);
-  assert.equal(existsSync(join(tmp, "escape.stl")), false, escapeText);
-  assert.equal(existsSync(join(tmp, "newdir")), false, `.blend export left the root: ${blendText}`);
-  assert.ok(existsSync(join(rootDir, "x", "newdir", "b.blend")), blendText);
+  // The fake Blender is a shebang script; Windows cannot execute it via Command::new.
+  if (process.platform !== "win32") {
+    // A .blend goes where the root check said it would: root/deep links to root/x/y/z, so
+    // root/deep/../../newdir is root/x/newdir on disk, not tmp/newdir as read on paper.
+    // A stand-in Blender writes the file named in save_as_mainfile.
+    mkdirSync(join(rootDir, "x", "y", "z"), { recursive: true });
+    testLink(join(rootDir, "x", "y", "z"), join(rootDir, "deep"), true);
+    const fakeBlender = join(tmp, "fake-blender.cjs");
+    writeFileSync(
+      fakeBlender,
+      "#!/usr/bin/env node\nconst m = process.argv.at(-1).match(/save_as_mainfile\\(filepath=(\".*\")\\)/);\nrequire(\"fs\").writeFileSync(JSON.parse(m[1]), \"BLEND\");\n",
+      { mode: 0o755 }
+    );
+    const fakeBrokenBlender = join(__dirname, "fixtures", "blender-python-error.sh");
+    const failedBlend = join(rootDir, "failed.blend");
+    const failedBlendRun = spawnSync(process.execPath, [join(ROOT, "bin", "sculta.mjs"), "eval", "--json", "--out", failedBlend], {
+      input: "p = box(1,1,1)\n",
+      env: { ...process.env, BLENDER_BIN: fakeBrokenBlender },
+      encoding: "utf-8",
+    });
+    assert.equal(failedBlendRun.status, 1, failedBlendRun.stdout);
+    assert.match(JSON.parse(failedBlendRun.stdout).error, /Simulated Blender Python exception/);
+    assert.equal(existsSync(failedBlend), false);
+    const blendReqs = [
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "eval", arguments: { code: "r = box(1,1,1)" } } },
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "export", arguments: { path: rootDir + "/deep/../../newdir/b.blend" } } },
+      // root/link/.. is tmp on disk, though it reads as root on paper.
+      { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "export", arguments: { path: rootDir + "/link/../escape.stl" } } },
+    ];
+    const blendRun = spawnSync(process.execPath, [join(ROOT, "bin", "sculta-mcp.mjs"), "--root", rootDir], {
+      input: blendReqs.map((r) => JSON.stringify(r)).join("\n") + "\n",
+      env: { ...process.env, BLENDER_BIN: fakeBlender },
+      encoding: "utf-8",
+    });
+    const [, blendResp, escapeResp] = blendRun.stdout.trim().split("\n").map((l) => JSON.parse(l));
+    const blendText = blendResp.result.content[0].text;
+    const escapeText = escapeResp.result.content[0].text;
+    assert.ok(escapeText.includes("outside the allowed --root"), escapeText);
+    assert.equal(existsSync(join(tmp, "escape.stl")), false, escapeText);
+    assert.equal(existsSync(join(tmp, "newdir")), false, `.blend export left the root: ${blendText}`);
+    assert.ok(existsSync(join(rootDir, "x", "newdir", "b.blend")), blendText);
+  }
   // Started from a folder outside the root, as an MCP client does, a relative path lands in the
   // root (the same as native); the journal stays where --log asked for it.
   const relReqs = [
@@ -1200,7 +1300,7 @@ section(flange, 0.0)
   assert.equal(existsSync(join(tmp, "rel-escape.glb")), false);
   assert.ok(existsSync(join(outsideDir, "rel.jsonl")), "the journal must stay in the launch folder");
   assert.equal(existsSync(join(rootDir, "rel.jsonl")), false);
-  console.log("PASS 6/6: MCP --root confinement (writes, symlinks, dangling symlinks, '..' after a symlink, .blend, load())");
+  console.log("PASS 6/6: MCP --root confinement (writes, links, dangling links, '..' after a link, relative paths, load())");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

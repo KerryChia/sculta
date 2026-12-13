@@ -4,8 +4,8 @@
  */
 
 import { readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
-import { extname } from "node:path";
+import { readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { loadSculta } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
 
@@ -66,6 +66,42 @@ function requireVal(args, i, flag, hint) {
     usageErr(`${flag} requires ${hint}`);
   }
   return value;
+}
+
+function comparablePath(path) {
+  return process.platform === "win32" ? path.toLowerCase() : path;
+}
+
+async function pathIdentity(path) {
+  const absolute = resolve(path);
+  try {
+    const info = await stat(absolute, { bigint: true });
+    if (info.ino !== 0n) return `file:${info.dev}:${info.ino}`;
+    return `path:${comparablePath(await realpath(absolute))}`;
+  } catch {
+    try {
+      const parent = await realpath(dirname(absolute));
+      return `path:${comparablePath(join(parent, basename(absolute)))}`;
+    } catch {
+      return `path:${comparablePath(absolute)}`;
+    }
+  }
+}
+
+async function validateOutputPaths(inFile, outputs) {
+  const inputId = inFile && inFile !== "-" ? await pathIdentity(inFile) : null;
+  const seen = new Map();
+  for (const [flag, path] of outputs) {
+    const id = await pathIdentity(path);
+    const previous = seen.get(id);
+    if (previous !== undefined) {
+      usageErr(`duplicate output path '${path}' from ${previous.flag} and ${flag} (already requested as '${previous.path}')`);
+    }
+    if (id === inputId) {
+      usageErr(`output path '${path}' from ${flag} collides with input path '${inFile}'`);
+    }
+    seen.set(id, { flag, path });
+  }
 }
 
 async function readStdin() {
@@ -237,6 +273,10 @@ async function main() {
   }
 
   if (inFile === "") usageErr("empty input path (use - for stdin)");
+  renderView = renderView.trim().toLowerCase();
+  if (!["quad", "all", "front", "f", "back", "b", "right", "r", "left", "l", "top", "t", "iso", "hero"].includes(renderView)) {
+    usageErr(`invalid --view '${renderView}' (expected quad|front|back|right|left|top|iso; aliases: all|f|b|r|l|t|hero)`);
+  }
   if (cmd === "render" && !renderPath) {
     usageErr("'sculta render' requires '--out preview.png'");
   }
@@ -249,6 +289,11 @@ async function main() {
   };
   if (renderPath) requireExt(cmd === "render" ? "--out" : "--render", renderPath, "png");
   if (drawPath) requireExt(cmd === "draw" ? "--out" : "--draw", drawPath, "svg");
+
+  const outputTargets = outPaths.map((path) => ["--out", path]);
+  if (renderPath) outputTargets.push([cmd === "render" ? "--out" : "--render", renderPath]);
+  if (drawPath) outputTargets.push([cmd === "draw" ? "--out" : "--draw", drawPath]);
+  await validateOutputPaths(inFile, outputTargets);
 
   let session;
   try {

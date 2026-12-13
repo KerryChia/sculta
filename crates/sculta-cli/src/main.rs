@@ -4,6 +4,7 @@ use sculta_core::{LintOptions, LintProfile, MeshInvariants, Scene, Unit};
 use sculta_lang::{
     eval_script_typed, spec_topic, Dialect, SPEC_COMPACT, SPEC_PIPE, SPEC_PIPE_GBNF,
 };
+use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process;
@@ -565,6 +566,17 @@ fn main() {
         }
     }
 
+    render_view = render_view.trim().to_ascii_lowercase();
+    if !matches!(
+        render_view.as_str(),
+        "quad" | "all" | "front" | "f" | "back" | "b" | "right" | "r" | "left" | "l"
+            | "top" | "t" | "iso" | "hero"
+    ) {
+        eprintln!(
+            "ERR: invalid --view '{render_view}' (expected quad|front|back|right|left|top|iso; aliases: all|f|b|r|l|t|hero)"
+        );
+        process::exit(2);
+    }
     if is_render_cmd && render_path.is_none() {
         eprintln!("ERR: `sculta render` requires `--out preview.png`");
         process::exit(2);
@@ -582,6 +594,28 @@ fn main() {
     }
     if let Some(ref svg) = draw_path {
         require_extension(if is_draw_cmd { "--out" } else { "--draw" }, svg, "svg");
+    }
+
+    let mut output_targets: Vec<(&str, &Path)> = out_paths
+        .iter()
+        .map(|path| ("--out", path.as_path()))
+        .collect();
+    if let Some(path) = render_path.as_deref() {
+        output_targets.push((if is_render_cmd { "--out" } else { "--render" }, path));
+    }
+    if let Some(path) = draw_path.as_deref() {
+        output_targets.push((if is_draw_cmd { "--out" } else { "--draw" }, path));
+    }
+    let mut input_targets: Vec<&Path> = Vec::new();
+    if let Some(path) = in_file.as_deref().filter(|path| *path != "-") {
+        input_targets.push(Path::new(path));
+    }
+    if let Some(path) = camera_path.as_deref() {
+        input_targets.push(path);
+    }
+    if let Err(err) = validate_output_paths(&input_targets, &output_targets) {
+        eprintln!("ERR: {err}");
+        process::exit(2);
     }
 
     let fail_io = |msg: String| -> ! {
@@ -757,6 +791,88 @@ fn main() {
             process::exit(1);
         }
     }
+}
+
+#[derive(Debug, Eq, Hash, PartialEq)]
+enum PathIdentity {
+    #[cfg(unix)]
+    File { volume: u64, index: u64 },
+    Path(String),
+}
+
+fn path_comparison_key(path: &Path) -> String {
+    let key = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        key.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        key.into_owned()
+    }
+}
+
+/// On Unix, identify existing files by filesystem identity so symlinks and hard links compare equal.
+/// Other platforms use canonical paths; new files use a canonicalized parent plus the final component.
+fn path_identity(path: &Path) -> PathIdentity {
+    #[cfg(unix)]
+    if let Ok(meta) = fs::metadata(path) {
+        use std::os::unix::fs::MetadataExt;
+        return PathIdentity::File {
+            volume: meta.dev(),
+            index: meta.ino(),
+        };
+    }
+
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    };
+    let resolved = fs::canonicalize(&absolute)
+        .or_else(|_| {
+            let parent = absolute.parent().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "path has no parent")
+            })?;
+            let name = absolute.file_name().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "path has no file name")
+            })?;
+            Ok::<PathBuf, io::Error>(fs::canonicalize(parent)?.join(name))
+        })
+        .unwrap_or(absolute);
+    PathIdentity::Path(path_comparison_key(&resolved))
+}
+
+fn validate_output_paths(inputs: &[&Path], outputs: &[(&str, &Path)]) -> Result<(), String> {
+    let input_ids: Vec<(&Path, PathIdentity)> = inputs
+        .iter()
+        .map(|path| (*path, path_identity(path)))
+        .collect();
+    let mut seen: Vec<(PathIdentity, &str, &Path)> = Vec::new();
+
+    for &(flag, path) in outputs {
+        let identity = path_identity(path);
+        if let Some((_, previous_flag, previous_path)) =
+            seen.iter().find(|(seen_id, _, _)| seen_id == &identity)
+        {
+            return Err(format!(
+                "duplicate output path '{}' from {previous_flag} and {flag} (already requested as '{}')",
+                path.display(),
+                previous_path.display()
+            ));
+        }
+        if let Some((input, _)) = input_ids.iter().find(|(_, input_id)| input_id == &identity) {
+            return Err(format!(
+                "output path '{}' from {flag} collides with input path '{}'",
+                path.display(),
+                input.display()
+            ));
+        }
+        seen.push((identity, flag, path));
+    }
+    Ok(())
 }
 
 /// Exit with a usage error unless `path` ends in `.{ext}` (any case): the render path always
