@@ -23,9 +23,10 @@ fn emitted_codes() -> Vec<&'static str> {
     codes
 }
 
-fn documented_codes() -> Vec<&'static str> {
-    let section = CLI_DOC
-        .split("\n## Lint codes\n")
+fn documented_codes(cli_doc: &str) -> Vec<&str> {
+    // include_str! preserves CRLF in Windows worktrees, so do not require LF after the heading.
+    let section = cli_doc
+        .split("\n## Lint codes")
         .nth(1)
         .expect("a `## Lint codes` section in docs/reference/cli.md");
     let section = section.split("\n## ").next().unwrap_or(section);
@@ -42,5 +43,11 @@ fn documented_codes() -> Vec<&'static str> {
 fn lint_codes_are_documented() {
     let emitted = emitted_codes();
     assert!(emitted.len() >= 13, "{emitted:?}");
-    assert_eq!(documented_codes(), emitted);
+    assert_eq!(documented_codes(CLI_DOC), emitted);
+}
+
+#[test]
+fn lint_code_doc_parser_accepts_crlf() {
+    let doc = "# CLI reference\r\n\r\n## Lint codes\r\n| `INVALID_SOLID` | warn | Invalid. |\r\n\r\n## Environment variables\r\n| `NOT_A_LINT_CODE` | warn | Next section. |\r\n";
+    assert_eq!(documented_codes(doc), ["INVALID_SOLID"]);
 }
