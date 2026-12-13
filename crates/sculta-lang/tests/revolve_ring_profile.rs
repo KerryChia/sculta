@@ -98,3 +98,27 @@ fn scene_warns_for_translated_profile_after_removing_duplicates() {
     assert_eq!(fill_warnings(&warnings), 1);
     assert!(warnings[0].contains("(5, 10000000)"));
 }
+
+#[test]
+fn closed_hollow_bowl_profile_keeps_the_cavity_open() {
+    use sculta_core::boolean::has_self_intersections;
+    use sculta_core::spatial::section_z;
+
+    // #224: trace the outer wall, floor, inner wall, and rim, then repeat the
+    // first off-axis point so revolve closes the rim instead of capping it.
+    let (s, w) = eval(
+        "units(\"mm\")\nbowl = revolve([(10,5),(10,0),(0,0),(0,1),(9,1),(9,5),(10,5)], segs=48)",
+    );
+    assert!(w.is_empty(), "{w:?}");
+    let mesh = s.get_part("bowl").unwrap();
+    let inv = MeshInvariants::compute(mesh);
+    assert!(inv.watertight && inv.consistent_winding, "{inv:?}");
+    assert_eq!(inv.components, 1, "{inv:?}");
+    assert!(!has_self_intersections(mesh));
+
+    let section = section_z(mesh, 3.0);
+    assert_eq!(
+        section.loops, 2,
+        "mid-height section must cross inner and outer walls: {section:?}"
+    );
+}

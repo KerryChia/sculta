@@ -71,6 +71,19 @@ apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in ra
 | `sweep` | `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` | Parallel-transport 3D rail sweep with optional taper and twist. |
 | `text3d` | `text3d("TEXT", height=0.5, depth=0.1)` | Watertight 3D extruded vector text (`size=` alias supported). |
 
+### Hollow revolved profiles
+
+An unclosed `revolve` profile is treated as a solid outline and its off-axis ends are joined to `r = 0`.
+For a hollow bowl or annular wall, trace the complete cross-section and repeat the first `(r, z)` point to close the loop:
+
+```text
+bowl = revolve([
+  (10, 5), (10, 0), (0, 0), (0, 1), (9, 1), (9, 5), (10, 5)
+], segs=48)
+```
+
+The repeated `(10, 5)` closes the rim across the cavity instead of adding axis caps. A horizontal section through the wall has two loops, one for the outer surface and one for the inner surface.
+
 ## Core `Sculta-Pipe` operators and queries
 
 | Category | Operators |
