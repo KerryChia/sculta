@@ -91,10 +91,14 @@ fn print_help() {
     ));
 }
 
-// A following flag cannot be an option value. Leave negative numbers and "-" alone.
+// A following flag or blank shell substitution cannot be an option value.
+// Leave negative numbers and "-" alone.
 fn option_value(args: &[String], i: usize) -> Option<&str> {
     let value = args.get(i + 1)?;
-    if value.starts_with("--") || matches!(value.as_bytes(), [b'-', c] if c.is_ascii_alphabetic()) {
+    if value.trim().is_empty()
+        || value.starts_with("--")
+        || matches!(value.as_bytes(), [b'-', c] if c.is_ascii_alphabetic())
+    {
         return None;
     }
     Some(value)
