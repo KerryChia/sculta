@@ -528,6 +528,40 @@ fn custom_font_missing_glyph_and_invalid_bytes_errors() {
 }
 
 #[test]
+fn custom_font_parser_handles_mutated_bytes_without_panicking() {
+    let seed = test_font_bytes();
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    for case in 0..1_000 {
+        let mut bytes = seed.clone();
+        let mut next = || {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        };
+        match case % 4 {
+            0 => bytes.truncate((next() as usize) % (bytes.len() + 1)),
+            1 => {
+                for _ in 0..(1 + next() % 8) {
+                    let index = (next() as usize) % bytes.len().max(1);
+                    if let Some(byte) = bytes.get_mut(index) {
+                        *byte ^= (next() >> 56) as u8;
+                    }
+                }
+            }
+            2 => bytes.extend_from_slice(&(next() >> 32).to_le_bytes()),
+            _ => {
+                let start = (next() as usize) % (bytes.len() + 1);
+                let end = start + (next() as usize) % (bytes.len() - start + 1);
+                bytes.drain(start..end);
+            }
+        }
+        let result = std::panic::catch_unwind(|| make_text_3d_with_font("A", 0.5, 0.1, &bytes, 1));
+        assert!(result.is_ok(), "mutated font case {case} panicked");
+    }
+}
+
+#[test]
 fn scene_load_asset_bytes_supports_in_memory_and_respects_sandbox() {
     let font = test_font_bytes();
     let mut scene = Scene::new();
