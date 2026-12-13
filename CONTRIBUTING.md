@@ -9,7 +9,11 @@ Contributions are very welcome! Check [`ROADMAP.md`](ROADMAP.md) or the blueprin
 ```bash
 cargo test                # core unit, integration & fuzz-invariant tests
 cargo build --release     # native CLI + MCP binaries
+npm ci
+# Release builds require Binaryen (wasm-opt) on PATH.
 npm run build:wasm && npm test   # WASM bundle + npm smoke tests
+# Windows or local builds without Binaryen can explicitly skip optimization:
+npm run build:wasm -- --skip-optimize
 ```
 
 Optional crates (excluded from `default-members`): `cargo build --release -p sculta-server`.

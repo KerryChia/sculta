@@ -51,10 +51,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
+      - name: Build WASM on Windows
+        run: npm run build:wasm -- --skip-optimize
       - name: Run Windows portability regressions
         run: cargo test --locked -p sculta-cli --test e2e_helper_portability
       - name: Run npm and MCP smoke tests
