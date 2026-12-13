@@ -10,7 +10,7 @@ use crate::export_opts::{
     export_mesh_with_options, export_mesh_with_options_named, write_glb_bytes_opts_named, ExportSettings, GlbOptions,
 };
 use crate::features::{extract_features, MeshFeatures};
-use crate::instancing::{GlbSceneOptions, SceneExportNode, Trs};
+use crate::instancing::{mat3_to_quat, GlbSceneOptions, SceneExportNode, Trs};
 use crate::invariants::{DisplayVolume, MeshInvariants};
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Pivot, PolyMesh};
@@ -228,6 +228,42 @@ pub struct Scene {
 impl Default for Scene {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Rebuild a rigid world-space frame after an arbitrary world-coordinate map.
+/// Scale is intentionally discarded: mapped geometry is already baked, while the
+/// exporter's parent-relative path expects rigid group frames.
+fn map_rigid_frame(frame: Trs, map: &impl Fn(Vec3) -> Vec3) -> Trs {
+    let origin = Vec3::from_array(frame.translation);
+    let mapped_origin = map(origin);
+    let frame_rotation = frame.rotation_mat3();
+    let frame_axes = [
+        Vec3::new(frame_rotation[0][0], frame_rotation[1][0], frame_rotation[2][0]),
+        Vec3::new(frame_rotation[0][1], frame_rotation[1][1], frame_rotation[2][1]),
+        Vec3::new(frame_rotation[0][2], frame_rotation[1][2], frame_rotation[2][2]),
+    ];
+    let basis = frame_axes.map(|axis| map(origin + axis) - mapped_origin);
+    let axes = basis.map(|axis| axis.normalized());
+    let rigid = axes.iter().all(|axis| axis.to_array().iter().all(|v| v.is_finite()))
+        && axes[0].dot(axes[1]).abs() <= 1e-8
+        && axes[0].dot(axes[2]).abs() <= 1e-8
+        && axes[1].dot(axes[2]).abs() <= 1e-8
+        && axes[0].cross(axes[1]).dot(axes[2]) >= 1.0 - 1e-8;
+    let rotation = if rigid {
+        let rotation = [
+            [axes[0].x, axes[1].x, axes[2].x],
+            [axes[0].y, axes[1].y, axes[2].y],
+            [axes[0].z, axes[1].z, axes[2].z],
+        ];
+        mat3_to_quat(&rotation)
+    } else {
+        [0.0, 0.0, 0.0, 1.0]
+    };
+    Trs {
+        translation: mapped_origin.to_array(),
+        rotation,
+        scale: [1.0; 3],
     }
 }
 
@@ -1005,7 +1041,14 @@ impl Scene {
         out.unit = self.unit;
         // As for part pivots, keep explicit world points and resolve bounds on the mapped geometry.
         out.group_pivots = self.group_pivots.clone();
-        out.group_frames = Arc::clone(&self.group_frames);
+        // Imported group frames are world-space rigid placements. Rebuild them from
+        // the mapped origin and basis so assembly pivots follow the same world map.
+        // If the map is not rigid-compatible, keep the mapped origin with neutral axes.
+        let mut mapped_frames = BTreeMap::new();
+        for (path, frame) in self.group_frames.iter() {
+            mapped_frames.insert(path.clone(), map_rigid_frame(*frame, &map));
+        }
+        out.group_frames = Arc::new(mapped_frames);
 
         for node in self.placed_nodes() {
             let mut mesh = node.world_mesh().into_owned();
