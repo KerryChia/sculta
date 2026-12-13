@@ -77,7 +77,7 @@ Zero runtime dependencies and zero top-level `node:*` imports.
 - `session.exportSceneBytes(): Uint8Array`: exports all named parts as a multi-node `.glb` scene graph.
 - `session.invariants(part?: string): ScultaInvariants`: returns structured invariants for the specified or last-modified part.
 - `session.free(): void`: releases the WASM-allocated session handle.
-- **Trap recovery:** If any WASM call throws `WebAssembly.RuntimeError` (e.g. out-of-memory), `ScultaEngine` automatically evicts itself from internal caches so subsequent calls instantiate a clean `WebAssembly.Instance`.
+- **Trap recovery:** If any WASM call throws `WebAssembly.RuntimeError` (e.g. out-of-memory), `ScultaEngine` automatically evicts itself from internal caches so subsequent calls instantiate a clean `WebAssembly.Instance`. Engines returned by `loadSculta` retain their compiled `WebAssembly.Module`, including when loaded from bytes, a `Response`, or a local path, so they can also recover when passed back as `wasm`. A raw `WebAssembly.Instance` or manually constructed `ScultaEngine` cannot be cloned; pass the original `WebAssembly.Module` when recovery is required.
 
 ## `sculta-server` HTTP/1.1 API (opt-in crate)
 
