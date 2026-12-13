@@ -1046,14 +1046,14 @@ section(flange, 0.0)
     { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "tx", arguments: { action: "checkpoint", name: "v1" } } },
     { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "inspect", arguments: {} } },
   ];
-  const runArgMcp = (command, args) =>
+  const runArgMcp = (command, args, requests = argRequests) =>
     new Promise((resolve, reject) => {
       const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
       let out = "";
       child.stdout.on("data", (d) => (out += d.toString()));
       child.on("error", reject);
       child.on("close", () => resolve(out.trim().split("\n").map((l) => JSON.parse(l))));
-      child.stdin.write(argRequests.map((r) => JSON.stringify(r)).join("\n") + "\n");
+      child.stdin.write(requests.map((r) => JSON.stringify(r)).join("\n") + "\n");
       child.stdin.end();
     });
   const argResps = await runArgMcp(process.execPath, [join(ROOT, "bin", "sculta-mcp.mjs")]);
@@ -1071,6 +1071,37 @@ section(flange, 0.0)
     assert.deepEqual(
       nativeArgResps.slice(2, 6).map((r) => [r.result.isError, r.result.content[0].text]),
       argTexts
+    );
+  }
+
+  const inspectConflictRequests = [
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+    { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "eval", arguments: { code: "a = box(1,1,1)" } } },
+    { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "inspect", arguments: { topic: "uv", part: "a" } } },
+    { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "inspect", arguments: { topic: "uv", lint: true } } },
+    { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "inspect", arguments: { part: "a", lint: true } } },
+    { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "inspect", arguments: { part: "a", lint: false } } },
+    { jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "inspect", arguments: { topic: "uv", lint: false } } },
+  ];
+  const inspectConflictResps = await runArgMcp(process.execPath, [join(ROOT, "bin", "sculta-mcp.mjs")], inspectConflictRequests);
+  const inspectConflictResults = inspectConflictResps.slice(3, 8).map((r) => r.result);
+  for (const rejected of inspectConflictResults.slice(0, 3)) {
+    assert.equal(rejected.isError, true);
+    assert.equal(rejected.content[0].text, "ERR: inspect: choose only one of 'topic', 'part', or 'lint=true'");
+  }
+  assert.equal(inspectConflictResults[3].isError, false);
+  assert.match(inspectConflictResults[3].content[0].text, /features\(a\):/);
+  assert.equal(inspectConflictResults[4].isError, false);
+  assert.match(inspectConflictResults[4].content[0].text, /Smooth Normals/);
+  const inspectSchemaTool = inspectConflictResps[1].result.tools.find((tool) => tool.name === "inspect");
+  assert.equal(inspectSchemaTool.inputSchema.oneOf.length, 4);
+  assert.match(inspectSchemaTool.description, /Choose only one of topic, part, or lint=true/);
+  if (existsSync(nativeMcp)) {
+    const nativeInspectConflictResps = await runArgMcp(nativeMcp, [], inspectConflictRequests);
+    assert.deepEqual(
+      nativeInspectConflictResps.slice(3, 8).map((r) => [r.result.isError, r.result.content[0].text]),
+      inspectConflictResults.map((r) => [r.isError, r.content[0].text])
     );
   }
 

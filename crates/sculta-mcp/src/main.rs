@@ -110,18 +110,57 @@ fn tools_schema() -> Value {
         },
         {
             "name": "inspect",
-            "description": "Scene invariants, single-part features, full lint/contacts, or topic spec.",
+            "description": "Scene invariants, single-part features, full lint/contacts, or topic spec. Choose only one of topic, part, or lint=true.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "topic": {
                         "type": "string",
                         "enum": ["deform", "curves", "uv", "normals", "remesh", "scene"],
-                        "description": "Spec topic."
+                        "description": "Spec topic. Mutually exclusive with part and lint=true."
                     },
-                    "part": { "type": "string" },
-                    "lint": { "type": "boolean" }
-                }
+                    "part": { "type": "string", "description": "Part to inspect. Mutually exclusive with topic and lint=true." },
+                    "lint": { "type": "boolean", "description": "Run lint when true. Mutually exclusive with topic and part." }
+                },
+                "oneOf": [
+                    {
+                        "not": {
+                            "anyOf": [
+                                { "required": ["topic"] },
+                                { "required": ["part"] },
+                                { "required": ["lint"], "properties": { "lint": { "const": true } } }
+                            ]
+                        }
+                    },
+                    {
+                        "required": ["topic"],
+                        "not": {
+                            "anyOf": [
+                                { "required": ["part"] },
+                                { "required": ["lint"], "properties": { "lint": { "const": true } } }
+                            ]
+                        }
+                    },
+                    {
+                        "required": ["part"],
+                        "not": {
+                            "anyOf": [
+                                { "required": ["topic"] },
+                                { "required": ["lint"], "properties": { "lint": { "const": true } } }
+                            ]
+                        }
+                    },
+                    {
+                        "required": ["lint"],
+                        "properties": { "lint": { "const": true } },
+                        "not": {
+                            "anyOf": [
+                                { "required": ["topic"] },
+                                { "required": ["part"] }
+                            ]
+                        }
+                    }
+                ]
             }
         },
         {
@@ -528,6 +567,10 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             let topic = opt_str(args, "topic")?;
             let lint = opt_bool(args, "lint")?.unwrap_or(false);
             let part = opt_str(args, "part")?;
+            let selectors = usize::from(topic.is_some()) + usize::from(part.is_some()) + usize::from(lint);
+            if selectors > 1 {
+                return Err("ERR: inspect: choose only one of 'topic', 'part', or 'lint=true'".into());
+            }
             if let Some(topic) = topic {
                 spec_topic(topic)
                     .map(ToolOk::text)
@@ -1215,6 +1258,28 @@ mod tests {
             assert!(!r.is_error, "{tool} {args}: {}", r.text);
         }
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn inspect_rejects_conflicting_selectors_instead_of_ignoring_them() {
+        let mut scene = Scene::new();
+        let r = handle_tool_call(&mut scene, "eval", &json!({"code":"a = box(1,1,1)"}));
+        assert!(!r.is_error, "{}", r.text);
+
+        for args in [
+            json!({"topic":"uv", "part":"a"}),
+            json!({"topic":"uv", "lint":true}),
+            json!({"part":"a", "lint":true}),
+            json!({"topic":"uv", "part":"a", "lint":true}),
+        ] {
+            let r = handle_tool_call(&mut scene, "inspect", &args);
+            assert!(r.is_error, "conflicting selectors were silently ignored: {args} -> {}", r.text);
+            assert!(r.text.contains("choose only one"), "{args}: {}", r.text);
+        }
+
+        let schema = tools_schema();
+        let inspect = schema.as_array().unwrap().iter().find(|t| t["name"] == "inspect").unwrap();
+        assert!(inspect["inputSchema"].get("oneOf").is_some(), "schema must describe selector exclusivity");
     }
 
     #[test]

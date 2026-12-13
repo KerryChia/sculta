@@ -46,18 +46,57 @@ function buildToolsSchema(specPipe) {
     },
     {
       name: "inspect",
-      description: "Scene invariants, single-part features, full lint/contacts, or topic spec.",
+      description: "Scene invariants, single-part features, full lint/contacts, or topic spec. Choose only one of topic, part, or lint=true.",
       inputSchema: {
         type: "object",
         properties: {
           topic: {
             type: "string",
             enum: ["deform", "curves", "uv", "normals", "remesh", "scene"],
-            description: "Spec topic.",
+            description: "Spec topic. Mutually exclusive with part and lint=true.",
           },
-          part: { type: "string" },
-          lint: { type: "boolean" },
+          part: { type: "string", description: "Part to inspect. Mutually exclusive with topic and lint=true." },
+          lint: { type: "boolean", description: "Run lint when true. Mutually exclusive with topic and part." },
         },
+        oneOf: [
+          {
+            not: {
+              anyOf: [
+                { required: ["topic"] },
+                { required: ["part"] },
+                { required: ["lint"], properties: { lint: { const: true } } },
+              ],
+            },
+          },
+          {
+            required: ["topic"],
+            not: {
+              anyOf: [
+                { required: ["part"] },
+                { required: ["lint"], properties: { lint: { const: true } } },
+              ],
+            },
+          },
+          {
+            required: ["part"],
+            not: {
+              anyOf: [
+                { required: ["topic"] },
+                { required: ["lint"], properties: { lint: { const: true } } },
+              ],
+            },
+          },
+          {
+            required: ["lint"],
+            properties: { lint: { const: true } },
+            not: {
+              anyOf: [
+                { required: ["topic"] },
+                { required: ["part"] },
+              ],
+            },
+          },
+        ],
       },
     },
     {
@@ -465,6 +504,10 @@ async function handleToolCall(engine, session, name, args) {
       const topic = optStr(args, "topic");
       const lint = optArg(args, "lint", "boolean") ?? false;
       const partName = optStr(args, "part");
+      const selectors = Number(Boolean(topic)) + Number(Boolean(partName)) + Number(lint);
+      if (selectors > 1) {
+        return [true, "ERR: inspect: choose only one of 'topic', 'part', or 'lint=true'", []];
+      }
       if (topic) {
         return [false, engine.specTopic(topic), []];
       }
