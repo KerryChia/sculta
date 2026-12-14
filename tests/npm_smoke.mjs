@@ -94,6 +94,15 @@ section(flange, 0.0)
     assert.equal(fontObs.parts.label.watertight, true);
     assert.equal(fontObs.parts.label.non_manifold_edges, 0);
     assert.equal(fontObs.parts.label.boundary_edges, 0);
+    fontSession.insertAsset(
+      "demo.otf",
+      readFileSync(join(ROOT, "crates/sculta-core/tests/fixtures/minimal-cff2.otf")),
+    );
+    const cff2Obs = fontSession.eval('cff2 = text3d("A", height=0.5, depth=0.1, font="demo.otf")');
+    assert.equal(cff2Obs.ok, true, cff2Obs.text);
+    assert.equal(cff2Obs.parts.cff2.watertight, true);
+    assert.equal(cff2Obs.parts.cff2.non_manifold_edges, 0);
+    assert.equal(cff2Obs.parts.cff2.boundary_edges, 0);
   } finally {
     fontSession.free();
   }

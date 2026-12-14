@@ -6,34 +6,128 @@ use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 
 const MAX_CURVE_SUBDIV_DEPTH: u8 = 5;
+const MAX_GLYPH_CONTOURS: usize = 1_024;
+const MAX_GLYPH_POINTS: usize = 65_536;
+const MAX_GLYPH_SEGMENTS: usize = 65_536;
+const MAX_TEXT3D_CONTOURS: usize = 4_096;
+const MAX_TEXT3D_POINTS: usize = 262_144;
+const MAX_TEXT3D_SEGMENTS: usize = 262_144;
+const MAX_TEXT3D_FACES: usize = 200_000;
 
-struct GlyphOutlineCollector {
+#[derive(Default)]
+struct Text3DGeometryBudget {
+    contours: usize,
+    points: usize,
+    segments: usize,
+}
+
+struct GlyphOutlineCollector<'a> {
     contours: Vec<Vec<(f64, f64)>>,
     current: Vec<(f64, f64)>,
     last: (f64, f64),
     tol: f64,
+    in_contour: bool,
+    contour_count: usize,
+    point_count: usize,
+    segment_count: usize,
+    budget: &'a mut Text3DGeometryBudget,
+    error: Option<String>,
 }
 
-impl GlyphOutlineCollector {
-    fn new(tol: f64) -> Self {
+impl<'a> GlyphOutlineCollector<'a> {
+    fn new(tol: f64, budget: &'a mut Text3DGeometryBudget) -> Self {
         Self {
             contours: Vec::new(),
             current: Vec::new(),
             last: (0.0, 0.0),
             tol,
+            in_contour: false,
+            contour_count: 0,
+            point_count: 0,
+            segment_count: 0,
+            budget,
+            error: None,
         }
     }
 
+    fn fail(&mut self, message: &str) {
+        if self.error.is_none() {
+            self.error = Some(format!("text3d: {message}"));
+        }
+    }
+
+    fn begin_contour(&mut self) -> bool {
+        if self.contour_count >= MAX_GLYPH_CONTOURS {
+            self.fail(&format!(
+                "glyph exceeds maximum of {MAX_GLYPH_CONTOURS} contours"
+            ));
+            return false;
+        }
+        if self.budget.contours >= MAX_TEXT3D_CONTOURS {
+            self.fail(&format!(
+                "text exceeds maximum of {MAX_TEXT3D_CONTOURS} contours"
+            ));
+            return false;
+        }
+        self.contour_count += 1;
+        self.budget.contours += 1;
+        true
+    }
+
+    fn push_point(&mut self, p: (f64, f64)) -> bool {
+        if self.point_count >= MAX_GLYPH_POINTS {
+            self.fail(&format!(
+                "glyph exceeds maximum of {MAX_GLYPH_POINTS} points"
+            ));
+            return false;
+        }
+        if self.budget.points >= MAX_TEXT3D_POINTS {
+            self.fail(&format!(
+                "text exceeds maximum of {MAX_TEXT3D_POINTS} points"
+            ));
+            return false;
+        }
+        self.point_count += 1;
+        self.budget.points += 1;
+        self.current.push(p);
+        true
+    }
+
+    fn push_segment_point(&mut self, p: (f64, f64)) -> bool {
+        if self.segment_count >= MAX_GLYPH_SEGMENTS {
+            self.fail(&format!(
+                "glyph exceeds maximum of {MAX_GLYPH_SEGMENTS} segments"
+            ));
+            return false;
+        }
+        if self.budget.segments >= MAX_TEXT3D_SEGMENTS {
+            self.fail(&format!(
+                "text exceeds maximum of {MAX_TEXT3D_SEGMENTS} segments"
+            ));
+            return false;
+        }
+        self.segment_count += 1;
+        self.budget.segments += 1;
+        self.push_point(p)
+    }
+
     fn finish_current(&mut self) {
+        if !self.in_contour {
+            return;
+        }
         if self.current.len() >= 3 {
             let contour = std::mem::take(&mut self.current);
             self.contours.push(contour);
         } else {
             self.current.clear();
         }
+        self.in_contour = false;
     }
 
     fn flatten_quad(&mut self, p0: (f64, f64), p1: (f64, f64), p2: (f64, f64), depth: u8) {
+        if self.error.is_some() {
+            return;
+        }
         // Max deviation of a quadratic Bezier from its chord p0..p2 is
         // 0.5 * dist(p1, midpoint(p0, p2)).
         let mx = 0.5 * (p0.0 + p2.0);
@@ -43,7 +137,7 @@ impl GlyphOutlineCollector {
         if depth >= MAX_CURVE_SUBDIV_DEPTH
             || (dx * dx + dy * dy) <= (2.0 * self.tol) * (2.0 * self.tol)
         {
-            self.current.push(p2);
+            self.push_segment_point(p2);
             return;
         }
         let p01 = (0.5 * (p0.0 + p1.0), 0.5 * (p0.1 + p1.1));
@@ -61,11 +155,14 @@ impl GlyphOutlineCollector {
         p3: (f64, f64),
         depth: u8,
     ) {
+        if self.error.is_some() {
+            return;
+        }
         let d1 = point_to_line_dist_sq(p1, p0, p3);
         let d2 = point_to_line_dist_sq(p2, p0, p3);
         let tol_sq = self.tol * self.tol;
         if depth >= MAX_CURVE_SUBDIV_DEPTH || d1.max(d2) <= tol_sq {
-            self.current.push(p3);
+            self.push_segment_point(p3);
             return;
         }
         let p01 = (0.5 * (p0.0 + p1.0), 0.5 * (p0.1 + p1.1));
@@ -79,21 +176,41 @@ impl GlyphOutlineCollector {
     }
 }
 
-impl ttf_parser::OutlineBuilder for GlyphOutlineCollector {
+impl ttf_parser::OutlineBuilder for GlyphOutlineCollector<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
         self.finish_current();
+        if self.error.is_some() || !self.begin_contour() {
+            return;
+        }
         let p = (f64::from(x), f64::from(y));
-        self.current.push(p);
-        self.last = p;
+        if self.push_point(p) {
+            self.last = p;
+            self.in_contour = true;
+        }
     }
 
     fn line_to(&mut self, x: f32, y: f32) {
+        if self.error.is_some() {
+            return;
+        }
+        if !self.in_contour {
+            self.fail("glyph outline has a segment before move_to");
+            return;
+        }
         let p = (f64::from(x), f64::from(y));
-        self.current.push(p);
-        self.last = p;
+        if self.push_segment_point(p) {
+            self.last = p;
+        }
     }
 
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        if self.error.is_some() {
+            return;
+        }
+        if !self.in_contour {
+            self.fail("glyph outline has a curve before move_to");
+            return;
+        }
         let p0 = self.last;
         let p1 = (f64::from(x1), f64::from(y1));
         let p2 = (f64::from(x), f64::from(y));
@@ -102,6 +219,13 @@ impl ttf_parser::OutlineBuilder for GlyphOutlineCollector {
     }
 
     fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        if self.error.is_some() {
+            return;
+        }
+        if !self.in_contour {
+            self.fail("glyph outline has a curve before move_to");
+            return;
+        }
         let p0 = self.last;
         let p1 = (f64::from(x1), f64::from(y1));
         let p2 = (f64::from(x2), f64::from(y2));
@@ -342,6 +466,7 @@ pub fn make_text_3d_with_font(
     let mut out = PolyMesh::new();
     let mut cursor_x = 0.0_f64;
     let mut prev_gid: Option<ttf_parser::GlyphId> = None;
+    let mut geometry_budget = Text3DGeometryBudget::default();
 
     for (idx, &ch) in chars.iter().enumerate() {
         let gid_opt = glyph_ids[idx];
@@ -351,19 +476,27 @@ pub fn make_text_3d_with_font(
 
         if let Some(gid) = gid_opt {
             if !ch.is_whitespace() {
-                let mut collector = GlyphOutlineCollector::new(tol);
-                if face.outline_glyph(gid, &mut collector).is_some() {
-                    collector.finish_current();
-                    let contours: Vec<Vec<(f64, f64)>> = collector
-                        .contours
-                        .iter()
-                        .filter_map(|c| clean_contour(c, eps, min_area))
-                        .collect();
-
-                    if !contours.is_empty() {
-                        extrude_glyph_contours(&contours, cursor_x, scale, depth, op_id, &mut out)?;
-                    }
+                let mut collector = GlyphOutlineCollector::new(tol, &mut geometry_budget);
+                let outline = face.outline_glyph(gid, &mut collector);
+                collector.finish_current();
+                if let Some(err) = collector.error.take() {
+                    return Err(err);
                 }
+                if outline.is_none() {
+                    return Err(format!(
+                        "text3d: failed to read outline for glyph '{ch}' (U+{:04X})",
+                        ch as u32
+                    ));
+                }
+                let contours: Vec<Vec<(f64, f64)>> = collector
+                    .contours
+                    .iter()
+                    .filter_map(|c| clean_contour(c, eps, min_area))
+                    .collect();
+                if contours.is_empty() {
+                    return Err(format!("text3d: glyph '{ch}' has no visible outline"));
+                }
+                extrude_glyph_contours(&contours, cursor_x, scale, depth, op_id, &mut out)?;
             }
             let adv = face
                 .glyph_hor_advance(gid)
@@ -401,31 +534,75 @@ fn extrude_glyph_contours(
     out: &mut PolyMesh,
 ) -> Result<(), String> {
     let n = contours.len();
-    let areas: Vec<f64> = contours.iter().map(|c| signed_area_2d(c).abs()).collect();
+    let signed_areas: Vec<f64> = contours.iter().map(|c| signed_area_2d(c)).collect();
+    let areas: Vec<f64> = signed_areas.iter().map(|a| a.abs()).collect();
+    let signs: Vec<i32> = signed_areas
+        .iter()
+        .map(|&a| if a > 0.0 { 1 } else { -1 })
+        .collect();
     let samples: Vec<(f64, f64)> = contours.iter().map(|c| contour_sample_point(c)).collect();
+    let bounds: Vec<(f64, f64, f64, f64)> = contours
+        .iter()
+        .map(|c| {
+            c.iter().fold(
+                (
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                ),
+                |(min_x, min_y, max_x, max_y), &(x, y)| {
+                    (min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y))
+                },
+            )
+        })
+        .collect();
 
-    // Classify contours by containment depth (even = outer solid, odd = hole) so both
-    // TrueType (CW outer) and OpenType/CFF (CCW outer) fonts work identically, including
-    // nested islands (e.g. '©', '®', '◎').
-    let mut depths: Vec<usize> = vec![0; n];
+    // Build the containment tree first. Font outlines use the nonzero winding rule,
+    // so nesting depth alone is not enough: a same-direction child is an internal
+    // redundant contour, while an opposite-direction child closes the winding to zero
+    // and becomes a hole.
     let mut parents: Vec<Option<usize>> = vec![None; n];
     for i in 0..n {
         let p = samples[i];
-        let mut depth_i = 0usize;
         let mut best_parent: Option<(usize, f64)> = None;
         for j in 0..n {
             if i == j || areas[j] <= areas[i] {
                 continue;
             }
-            if pt_in_poly_2d(p, &contours[j]) {
-                depth_i += 1;
-                if best_parent.is_none_or(|(_, ba)| areas[j] < ba) {
-                    best_parent = Some((j, areas[j]));
-                }
+            let (min_x, min_y, max_x, max_y) = bounds[j];
+            if p.0 < min_x || p.0 > max_x || p.1 < min_y || p.1 > max_y {
+                continue;
+            }
+            if pt_in_poly_2d(p, &contours[j]) && best_parent.is_none_or(|(_, ba)| areas[j] < ba) {
+                best_parent = Some((j, areas[j]));
             }
         }
-        depths[i] = depth_i;
         parents[i] = best_parent.map(|(j, _)| j);
+    }
+
+    // Parents always have larger area, so descending area order is a topological order.
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| areas[b].total_cmp(&areas[a]));
+    let mut winding_before = vec![0i32; n];
+    let mut child_owner = vec![None; n];
+    let mut outers = Vec::new();
+    let mut holes: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for i in order {
+        let before = parents[i].map_or(0, |p| winding_before[p] + signs[p]);
+        let owner = parents[i].map_or(None, |p| child_owner[p]);
+        winding_before[i] = before;
+        let after = before + signs[i];
+        if before == 0 {
+            outers.push(i);
+            child_owner[i] = Some(i);
+        } else if after == 0 {
+            let outer = owner.ok_or_else(|| "text3d: inconsistent glyph winding".to_string())?;
+            holes[outer].push(i);
+            child_owner[i] = None;
+        } else {
+            child_owner[i] = owner;
+        }
     }
 
     let transform = |pts: &[(f64, f64)]| -> Vec<(f64, f64)> {
@@ -434,19 +611,40 @@ fn extrude_glyph_contours(
             .collect()
     };
 
-    for i in 0..n {
-        if depths[i] % 2 != 0 {
-            continue;
+    for i in outers {
+        let hole_indices = std::mem::take(&mut holes[i]);
+        let total_points = contours[i].len()
+            + hole_indices
+                .iter()
+                .map(|&j| contours[j].len())
+                .sum::<usize>();
+        // Side walls contribute one face per edge; the two caps contribute at most
+        // two triangles per edge plus bridge faces. Keep a conservative pre-allocation
+        // estimate so a pathological font cannot build a huge mesh before Scene's
+        // post-construction max_faces_per_part check runs.
+        let estimated_faces = total_points
+            .saturating_mul(3)
+            .saturating_add(hole_indices.len().saturating_mul(4))
+            .saturating_add(4);
+        if out.faces.len().saturating_add(estimated_faces) > MAX_TEXT3D_FACES {
+            return Err(format!(
+                "text3d: estimated {} faces exceeds maximum of {MAX_TEXT3D_FACES}",
+                out.faces.len().saturating_add(estimated_faces)
+            ));
         }
         let outer = transform(&contours[i]);
-        let mut holes: Vec<Vec<(f64, f64)>> = Vec::new();
-        for j in 0..n {
-            if depths[j] == depths[i] + 1 && parents[j] == Some(i) {
-                holes.push(transform(&contours[j]));
-            }
-        }
-        let solid = make_extrude_2d_with_holes(&outer, &holes, 0.0, depth, op_id)?;
+        let hole_contours: Vec<Vec<(f64, f64)>> = hole_indices
+            .iter()
+            .map(|&j| transform(&contours[j]))
+            .collect();
+        let solid = make_extrude_2d_with_holes(&outer, &hole_contours, 0.0, depth, op_id)?;
         out.append_mesh(&solid);
+        if out.faces.len() > MAX_TEXT3D_FACES {
+            return Err(format!(
+                "text3d: produced {} faces, exceeding maximum of {MAX_TEXT3D_FACES}",
+                out.faces.len()
+            ));
+        }
     }
     Ok(())
 }

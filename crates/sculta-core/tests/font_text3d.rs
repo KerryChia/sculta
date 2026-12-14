@@ -241,6 +241,43 @@ fn build_minimal_ttf(glyphs: &[SimpleGlyphSpec], map_space_to_notdef: bool) -> V
     out
 }
 
+fn table_range(font: &[u8], tag: &[u8; 4]) -> (usize, usize) {
+    let num_tables = u16::from_be_bytes([font[4], font[5]]) as usize;
+    for i in 0..num_tables {
+        let record = 12 + i * 16;
+        if &font[record..record + 4] == tag {
+            let offset =
+                u32::from_be_bytes(font[record + 8..record + 12].try_into().unwrap()) as usize;
+            let len =
+                u32::from_be_bytes(font[record + 12..record + 16].try_into().unwrap()) as usize;
+            return (offset, len);
+        }
+    }
+    panic!("missing table {}", String::from_utf8_lossy(tag));
+}
+
+/// Corrupt a simple glyph so `Face::parse` still succeeds but `outline_glyph` fails.
+fn corrupt_glyph_outline(font: &mut [u8], glyph_id: usize) {
+    let (head, _) = table_range(font, b"head");
+    let loca_format = i16::from_be_bytes(font[head + 50..head + 52].try_into().unwrap());
+    let (loca, _) = table_range(font, b"loca");
+    let read_loca = |index: usize| -> usize {
+        let entry = loca + index * if loca_format == 1 { 4 } else { 2 };
+        if loca_format == 1 {
+            u32::from_be_bytes(font[entry..entry + 4].try_into().unwrap()) as usize
+        } else {
+            u16::from_be_bytes(font[entry..entry + 2].try_into().unwrap()) as usize * 2
+        }
+    };
+    let start = read_loca(glyph_id);
+    let end = read_loca(glyph_id + 1);
+    let (glyf, _) = table_range(font, b"glyf");
+    let glyph = &mut font[glyf + start..glyf + end];
+    assert!(glyph.len() >= 12);
+    glyph[0..2].copy_from_slice(&1i16.to_be_bytes());
+    glyph[10..12].copy_from_slice(&u16::MAX.to_be_bytes());
+}
+
 fn rect_cw(x0: i16, y0: i16, x1: i16, y1: i16) -> Vec<TtfPt> {
     vec![
         (x0, y0, true),
@@ -488,6 +525,99 @@ fn custom_font_nested_island_is_watertight() {
         inv.components
     );
     assert!(inv.genus >= 1, "outer ring must have a hole: {inv:?}");
+}
+
+#[test]
+fn custom_font_same_direction_nested_contour_remains_solid() {
+    let outer = rect_cw(80, 0, 620, 700);
+    let mut solid_glyphs = test_font_glyphs();
+    solid_glyphs.push(SimpleGlyphSpec {
+        ch: 'N',
+        advance: 700,
+        contours: vec![outer.clone()],
+    });
+    let solid_font = build_minimal_ttf(&solid_glyphs, false);
+    let solid = make_text_3d_with_font("N", 0.5, 0.1, &solid_font, 1).unwrap();
+
+    let mut nested_glyphs = test_font_glyphs();
+    nested_glyphs.push(SimpleGlyphSpec {
+        ch: 'N',
+        advance: 700,
+        contours: vec![outer, rect_cw(200, 150, 500, 550)],
+    });
+    let nested_font = build_minimal_ttf(&nested_glyphs, false);
+    let nested = make_text_3d_with_font("N", 0.5, 0.1, &nested_font, 1).unwrap();
+
+    let solid_inv = MeshInvariants::compute(&solid);
+    let nested_inv = MeshInvariants::compute(&nested);
+    assert_eq!(
+        nested_inv.genus, 0,
+        "same-direction nesting must not cut a hole"
+    );
+    assert!(
+        (solid_inv.volume - nested_inv.volume).abs() < 1e-9,
+        "solid={} nested={}",
+        solid_inv.volume,
+        nested_inv.volume
+    );
+}
+
+#[test]
+fn custom_font_malformed_non_space_outline_is_an_error() {
+    let glyphs = vec![
+        SimpleGlyphSpec {
+            ch: ' ',
+            advance: 300,
+            contours: Vec::new(),
+        },
+        SimpleGlyphSpec {
+            ch: 'A',
+            advance: 700,
+            contours: vec![rect_cw(80, 0, 620, 700)],
+        },
+        SimpleGlyphSpec {
+            ch: 'B',
+            advance: 700,
+            contours: vec![rect_cw(80, 0, 620, 700)],
+        },
+    ];
+    let mut font = build_minimal_ttf(&glyphs, false);
+    corrupt_glyph_outline(&mut font, 3);
+    let err = make_text_3d_with_font("AB", 0.5, 0.1, &font, 1).unwrap_err();
+    assert!(
+        err.contains("failed to read outline") && err.contains("'B'"),
+        "{err}"
+    );
+}
+
+#[test]
+fn custom_font_rejects_glyph_over_contour_budget() {
+    let contours = (0..1_025)
+        .map(|i| {
+            let x = (i % 32) as i16 * 20;
+            let y = (i / 32) as i16 * 20;
+            rect_cw(x, y, x + 5, y + 5)
+        })
+        .collect();
+    let font = build_minimal_ttf(
+        &[SimpleGlyphSpec {
+            ch: 'X',
+            advance: 800,
+            contours,
+        }],
+        false,
+    );
+    let err = make_text_3d_with_font("X", 0.5, 0.1, &font, 1).unwrap_err();
+    assert!(err.contains("maximum of 1024 contours"), "{err}");
+}
+
+#[test]
+fn custom_font_cff2_outline_is_supported() {
+    let font = include_bytes!("fixtures/minimal-cff2.otf");
+    let mesh = make_text_3d_with_font("A", 0.5, 0.1, font, 1).expect("CFF2 outline");
+    let inv = MeshInvariants::compute(&mesh);
+    assert!(inv.watertight && inv.non_manifold_edges == 0 && inv.boundary_edges == 0);
+    assert!(inv.volume > 1e-4);
 }
 
 #[test]
