@@ -57,7 +57,16 @@ fn percent_binds_like_multiply_and_divide_from_the_left() {
 fn floor_division_snaps_halfway_quotients_toward_negative_infinity() {
     // The intermediate quotient is exactly 4093314243283124.5. Python-compatible
     // floor division keeps the lower integer instead of rounding the half away from zero.
-    assert_num("5 // 2", 2.0);
+    for (expr, expected) in [
+        ("5 // 2", 2.0),
+        ("7 // 2", 3.0),
+        ("-5 // 2", -3.0),
+        ("-7 // 2", -4.0),
+        ("5 // -2", -3.0),
+        ("-5 // -2", 2.0),
+    ] {
+        assert_num(expr, expected);
+    }
     assert_num(
         "-217731946311.45627 // -5.319209163301863e-05",
         4093314243283124.0,
