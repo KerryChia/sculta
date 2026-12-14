@@ -503,24 +503,28 @@ pub fn make_extrude_2d_with_holes(
     }
 
     let mut holes: Vec<Vec<(f64, f64)>> = Vec::with_capacity(holes_in.len());
-    for h in holes_in {
+    for (hole_index, h) in holes_in.iter().enumerate() {
         if h.len() < 3 {
-            return Err("each hole polygon must have >= 3 points".into());
+            return Err(format!("extrude2d hole {hole_index} must have >= 3 points"));
         }
-        validate_loop_2d(h, "hole polygon")?;
+        validate_loop_2d(h, &format!("hole {hole_index}"))?;
         let mut hv = h.clone();
         if poly_area_2d(&hv) > 0.0 {
             hv.reverse(); // CW for inner holes
         }
         if !pt_in_poly_2d(hv[0], &outer) || loops_intersect_2d(&outer, &hv) {
-            return Err("extrude2d hole polygon must lie strictly inside the outer polygon".into());
+            return Err(format!(
+                "extrude2d hole {hole_index} must lie strictly inside the outer polygon"
+            ));
         }
-        for prev in &holes {
+        for (previous_index, prev) in holes.iter().enumerate() {
             if loops_intersect_2d(prev, &hv)
                 || pt_in_poly_2d(hv[0], prev)
                 || pt_in_poly_2d(prev[0], &hv)
             {
-                return Err("extrude2d hole polygons must be disjoint and non-nested".into());
+                return Err(format!(
+                    "extrude2d hole {hole_index} must be disjoint and non-nested with hole {previous_index}"
+                ));
             }
         }
         holes.push(hv);
