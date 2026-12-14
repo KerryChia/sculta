@@ -50,12 +50,20 @@ for (const [name, source] of sources) {
   assert.match(await getSpecTopic("deform", opts), /Deform/, `${name}: getSpecTopic recovery`);
 }
 
-// A raw instance has no compiled module to retain, so fail clearly instead of
-// silently returning the same engine for fresh: true.
-const rawEngine = await loadSculta(await WebAssembly.instantiate(module, {}));
+// A raw instance has no compiled module to retain, so both direct and wrapped
+// fresh loads must fail clearly instead of sharing the same WASM state.
+const rawInstance = new WebAssembly.Instance(module);
+const rawEngine = await loadSculta(rawInstance);
+assert.equal(rawEngine.exports.memory, rawInstance.exports.memory);
+await assert.rejects(
+  loadSculta(rawInstance, { fresh: true }),
+  /fresh.*raw WebAssembly\.Instance.*original WebAssembly\.Module/,
+  "raw instance: fresh: true must require the original module",
+);
 await assert.rejects(
   loadSculta(rawEngine, { fresh: true }),
-  /without its compiled WebAssembly\.Module/,
+  /fresh.*compiled WebAssembly\.Module/,
+  "wrapped raw engine: fresh: true must require the original module",
 );
 
 console.log("PASS: ScultaEngine fresh loads and top-level WASM trap recovery");

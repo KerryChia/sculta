@@ -55,7 +55,7 @@ Zero runtime dependencies and zero top-level `node:*` imports.
 ### Exported TypeScript types (`lib/index.d.ts`)
 
 - `WasmSource`: `WebAssembly.Module | WebAssembly.Instance | ScultaEngine | ArrayBuffer | ArrayBufferView | Response | URL | string` (or a `Promise` resolving to any of those).
-- `LoadScultaOptions`: `{ fresh?: boolean }` (`fresh: true` creates a new `WebAssembly.Instance` instead of reusing the cached engine). An engine returned by `loadSculta()` retains its compiled module, so it can be passed back with `{ fresh: true }`; a raw `WebAssembly.Instance` or manually constructed `ScultaEngine` cannot be re-instantiated without the original module, bytes, or URL.
+- `LoadScultaOptions`: `{ fresh?: boolean }` (`fresh: true` creates a new `WebAssembly.Instance` instead of reusing the cached engine). An engine returned by `loadSculta()` retains its compiled module, so it can be passed back with `{ fresh: true }`; passing a raw `WebAssembly.Instance` with `fresh: true` is rejected, and a manually constructed `ScultaEngine` cannot be re-instantiated without the original module, bytes, or URL.
 - `SessionEvalOptions`: `{ dialect?: ScultaDialect; strict?: boolean; unit?: ScultaUnit | string }` (`strict` defaults to `true`, `dialect` defaults to `"pipe"`).
 - `EvalOptions extends SessionEvalOptions`: adds `{ wasm?: WasmSource }`.
 - `ExportOptions extends EvalOptions`: adds `{ part?: string; size?: number }`.
