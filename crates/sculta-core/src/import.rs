@@ -728,8 +728,17 @@ pub(crate) fn read_glb_geometry(
         }
         let chunk = &bytes[off..end];
         if ctype == 0x4E4F_534A {
+            if json_slice.is_some() {
+                return Err("GLB contains duplicate JSON chunk".into());
+            }
+            if off != 20 {
+                return Err("GLB JSON chunk must be first".into());
+            }
             json_slice = Some(chunk);
         } else if ctype == 0x004E_4942 {
+            if bin_slice.is_some() {
+                return Err("GLB contains duplicate BIN chunk".into());
+            }
             bin_slice = Some(chunk);
         }
         off = end;
@@ -950,6 +959,10 @@ pub(crate) fn read_glb_geometry(
                 .map_err(|_| "GLB POSITION count overflow")?;
             let pos_bv_off = usize::try_from(pos_bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0))
                 .map_err(|_| "GLB POSITION bufferView offset overflow")?;
+            let pos_bv_len = usize::try_from(pos_bv.get("byteLength").and_then(|v| v.as_u64()).unwrap_or(0))
+                .map_err(|_| "GLB POSITION bufferView length overflow")?;
+            let pos_view_end = pos_bv_off.checked_add(pos_bv_len)
+                .ok_or("GLB POSITION bufferView bounds overflow")?;
             let pos_acc_off = usize::try_from(pos_acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0))
                 .map_err(|_| "GLB POSITION accessor offset overflow")?;
             let pos_off = pos_bv_off.checked_add(pos_acc_off).ok_or("GLB POSITION offset overflow")?;
@@ -970,7 +983,7 @@ pub(crate) fn read_glb_geometry(
                 .and_then(|last| last.checked_mul(pos_stride))
                 .and_then(|span| pos_off.checked_add(span))
                 .and_then(|end| end.checked_add(pos_elem));
-            if pos_stride < pos_elem || pos_count == 0 || pos_end.is_none_or(|end| end > bin.len()) {
+            if pos_stride < pos_elem || pos_count == 0 || pos_view_end > bin.len() || pos_end.is_none_or(|end| end > pos_view_end) {
                 return Err("GLB POSITION buffer slice out of bounds".into());
             }
             if pos_count > MAX_IMPORT_FACES * 3 {
@@ -1014,6 +1027,9 @@ pub(crate) fn read_glb_geometry(
             for wp in world_pts {
                 let vi = *weld.entry(exact_position_key(wp)).or_insert_with(|| out.add_vert(wp));
                 local_v.push(vi);
+            }
+            if out.verts.len() > MAX_IMPORT_VERTS {
+                return Err(format!("GLB scene exceeds welded vertex budget ({MAX_IMPORT_VERTS})"));
             }
 
             // Optional per-vertex COLOR_0 (glTF 2.0 linear VEC3/VEC4 in FLOAT/UNSIGNED_SHORT/UNSIGNED_BYTE)
@@ -1210,6 +1226,10 @@ pub(crate) fn read_glb_geometry(
                 let ctype = idx_acc.get("componentType").and_then(|v| v.as_u64()).unwrap_or(5123);
                 let idx_bv_off = usize::try_from(idx_bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0))
                     .map_err(|_| "GLB indices bufferView offset overflow")?;
+                let idx_bv_len = usize::try_from(idx_bv.get("byteLength").and_then(|v| v.as_u64()).unwrap_or(0))
+                    .map_err(|_| "GLB indices bufferView length overflow")?;
+                let idx_view_end = idx_bv_off.checked_add(idx_bv_len)
+                    .ok_or("GLB indices bufferView bounds overflow")?;
                 let idx_acc_off = usize::try_from(idx_acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0))
                     .map_err(|_| "GLB indices accessor offset overflow")?;
                 let ioff = idx_bv_off.checked_add(idx_acc_off).ok_or("GLB indices offset overflow")?;
@@ -1220,7 +1240,7 @@ pub(crate) fn read_glb_geometry(
                     other => return Err(format!("GLB unsupported index componentType {other}")),
                 };
                 let iend = count.checked_mul(elem_sz).and_then(|n| ioff.checked_add(n));
-                if iend.is_none_or(|end| end > bin.len()) {
+                if idx_view_end > bin.len() || iend.is_none_or(|end| end > idx_view_end) {
                     return Err("GLB indices buffer out of bounds".into());
                 }
                 if count > MAX_IMPORT_FACES * 3 + 3 {
