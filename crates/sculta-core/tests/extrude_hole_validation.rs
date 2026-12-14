@@ -58,6 +58,27 @@ fn invalid_outer_loops_are_rejected() {
         assert!(result.is_err(), "{name} must be rejected: {result:?}");
     }
     assert!(make_extrude_2d_with_holes(&square(0.0, 0.0, 1.0), &[], f64::NAN, 1.0, 1).is_err());
+
+    let bow_tie = vec![(0.0, 0.0), (2.0, 2.0), (0.0, 2.0), (2.0, 0.0)];
+    let err = make_extrude_2d_with_holes(&bow_tie, &[], 0.0, 1.0, 1).unwrap_err();
+    assert_eq!(
+        err,
+        "extrude2d outer polygon self-intersects or touches itself"
+    );
+}
+
+#[test]
+fn large_coordinate_square_uses_stable_signed_area() {
+    let outer = vec![
+        (10_000_000.0, 10_000_000.0),
+        (10_000_000.1, 10_000_000.0),
+        (10_000_000.1, 10_000_000.1),
+        (10_000_000.0, 10_000_000.1),
+    ];
+    let mesh = make_extrude_2d_with_holes(&outer, &[], 0.0, 1.0, 1).unwrap();
+    let inv = MeshInvariants::compute(&mesh);
+    assert!(inv.is_valid_solid(), "{inv:?}");
+    assert!((inv.volume - 0.01).abs() < 1e-9, "{inv:?}");
 }
 
 #[test]

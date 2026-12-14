@@ -103,12 +103,15 @@ pub fn eval_nurbs_3d(ctrl: &[Vec3], weights: Option<&[f64]>, degree: usize, segs
 }
 
 pub(crate) fn poly_area_2d(pts: &[(f64, f64)]) -> f64 {
+    let Some(&(origin_x, origin_y)) = pts.first() else {
+        return 0.0;
+    };
     let n = pts.len();
     let mut a = 0.0;
     for i in 0..n {
         let (x0, y0) = pts[i];
         let (x1, y1) = pts[(i + 1) % n];
-        a += x0 * y1 - x1 * y0;
+        a += (x0 - origin_x) * (y1 - origin_y) - (x1 - origin_x) * (y0 - origin_y);
     }
     0.5 * a
 }
@@ -432,10 +435,6 @@ fn validate_loop_2d(pts: &[(f64, f64)], what: &str) -> Result<(), String> {
     if pts.iter().any(|&(x, y)| !x.is_finite() || !y.is_finite()) {
         return Err(format!("extrude2d {what} contains non-finite coordinates"));
     }
-    let area = poly_area_2d(pts);
-    if !area.is_finite() || area == 0.0 {
-        return Err(format!("extrude2d {what} must have non-zero area"));
-    }
     let n = pts.len();
     for i in 0..n {
         let prev = pts[(i + n - 1) % n];
@@ -460,6 +459,10 @@ fn validate_loop_2d(pts: &[(f64, f64)], what: &str) -> Result<(), String> {
                 ));
             }
         }
+    }
+    let area = poly_area_2d(pts);
+    if !area.is_finite() || area == 0.0 {
+        return Err(format!("extrude2d {what} must have non-zero area"));
     }
     Ok(())
 }
