@@ -1974,6 +1974,15 @@ fn package_3mf_zip(model: &str) -> Vec<u8> {
 /// Export a PolyMesh to 3MF bytes (3D Manufacturing Format: pure-Rust OPC ZIP + XML, zero crates).
 /// Vertices are written in model units and `model/@unit` declares `unit`, so slicers and CAD
 /// tools interpret the coordinates at the right physical size.
+fn fmt_3mf_coord(value: f64) -> String {
+    let fixed = format!("{value:.6}");
+    if fixed.parse::<f64>().is_ok_and(|parsed| parsed.to_bits() == value.to_bits()) {
+        fixed
+    } else {
+        value.to_string()
+    }
+}
+
 pub fn write_3mf_bytes_with_unit(mesh: &PolyMesh, unit: Unit) -> Result<Vec<u8>, String> {
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err("cannot export empty mesh to 3MF".into());
@@ -1986,7 +1995,7 @@ pub fn write_3mf_bytes_with_unit(mesh: &PolyMesh, unit: Unit) -> Result<Vec<u8>,
     for v in &mesh.verts {
         model.push_str(&format!(
             r#"<vertex x="{}" y="{}" z="{}"/>"#,
-            v.x, v.y, v.z
+            fmt_3mf_coord(v.x), fmt_3mf_coord(v.y), fmt_3mf_coord(v.z)
         ));
     }
     model.push_str("</vertices><triangles>");
@@ -2032,7 +2041,7 @@ pub fn write_scene_3mf_bytes_with_unit(
         for v in &mesh.verts {
             model.push_str(&format!(
                 r#"<vertex x="{}" y="{}" z="{}"/>"#,
-                v.x, v.y, v.z
+                fmt_3mf_coord(v.x), fmt_3mf_coord(v.y), fmt_3mf_coord(v.z)
             ));
         }
         model.push_str("</vertices><triangles>");

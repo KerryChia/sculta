@@ -57,3 +57,13 @@ fn scene_threemf_preserves_submicron_component_coordinates() {
             .unwrap();
     assert_coords_preserved(&bytes, &expected);
 }
+
+#[test]
+fn ordinary_coordinates_keep_compact_fixed_precision() {
+    let mesh = make_box(1.25, 2.5, 3.75, 1);
+    let bytes = write_3mf_bytes_with_unit(&mesh, Unit::Meter).unwrap();
+    let xml = model_xml(&bytes);
+    assert!(xml.contains("x=\"0.625000\""), "{xml}");
+    assert!(xml.contains("y=\"1.250000\""), "{xml}");
+    assert!(xml.contains("z=\"1.875000\""), "{xml}");
+}
